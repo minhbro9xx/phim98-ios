@@ -11,6 +11,8 @@ enum Route: Hashable {
     case login(register: Bool)
     case rewards
     case ledger
+    /// Trang Hoi vien mo tu khung khoa tap (co nut quay lai).
+    case vip
 }
 
 /// Trang thai dung chung: cau hinh site, nguoi dung, so credit.
@@ -149,6 +151,7 @@ enum ShotMode {
         case "me": r.toTab(3)
         case "rewards": r.go(.rewards)
         case "ledger": r.go(.ledger)
+        case "viproute": r.go(.vip)
         case "series": r.go(.series(id))
         case "player": r.go(.player(seriesId: id, epId: parts.count > 2 ? Int(parts[2]) ?? 1 : 1))
         case "ranking": r.go(.ranking(newest: false))

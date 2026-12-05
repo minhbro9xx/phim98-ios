@@ -11,17 +11,19 @@ struct RootView: View {
         switch router.top {
         case nil: return router.tab
         case .rewards: return -1
+        case .vip: return 1
         case .ledger, .login: return 3
         default: return 0
         }
     }
+    private var vipPage: Bool { router.top == .vip || (router.top == nil && router.tab == 1) }
     private var showTabs: Bool { !(isPlayer && ui.fullscreen) }
 
     var body: some View {
         ZStack {
-            C.bg.ignoresSafeArea()
+            (vipPage ? Color.white : C.bg).ignoresSafeArea()
             VStack(spacing: 0) {
-                if !isPlayer && !(ui.headerHidden && router.top == nil && router.tab == 0) {
+                if !isPlayer && !vipPage && !(ui.headerHidden && router.top == nil && router.tab == 0) {
                     TopHeader(onRewards: router.top == .rewards).transition(.move(edge: .top).combined(with: .opacity))
                 }
                 NavigationStack(path: $router.path) {
@@ -36,7 +38,7 @@ struct RootView: View {
                                 .toolbar(.hidden, for: .navigationBar)
                         }
                 }
-                if showTabs { TabBar(active: active) }
+                if showTabs { TabBar(active: active, light: vipPage) }
             }
             .ignoresSafeArea(.keyboard, edges: .bottom)
 
@@ -58,7 +60,7 @@ struct RootView: View {
             }
         }
         .id(app.lang)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(vipPage ? .light : .dark)
     }
 
     @ViewBuilder private var tabContent: some View {
@@ -80,6 +82,7 @@ struct RootView: View {
         case .login(let reg): LoginView(register: reg)
         case .rewards: RewardsView()
         case .ledger: LedgerView()
+        case .vip: VipView(canBack: true)
         }
     }
 }
@@ -157,6 +160,7 @@ struct Brand: View {
 /// Thanh tab duoi (#tabs).
 struct TabBar: View {
     let active: Int
+    var light = false
     @EnvironmentObject var router: Router
     var body: some View {
         let items: [(String, [String])] = [
@@ -166,7 +170,7 @@ struct TabBar: View {
             (T.t("Tôi", "Me"), [Ic.USER_C, Ic.USER_B]),
         ]
         VStack(spacing: 0) {
-            Line()
+            if light { Rectangle().fill(Color(hex: 0xECECF0)).frame(height: 1) } else { Line() }
             HStack(spacing: 0) {
                 ForEach(0..<items.count, id: \.self) { i in
                     let on = active == i
@@ -180,7 +184,7 @@ struct TabBar: View {
             }
             .frame(height: 54)
         }
-        .background(C.bg.opacity(0.97).ignoresSafeArea(edges: .bottom))
+        .background((light ? Color.white : C.bg.opacity(0.97)).ignoresSafeArea(edges: .bottom))
     }
 }
 

@@ -874,49 +874,53 @@ private struct LockOverlay: View {
     let onCredit: () -> Void
     let onAd: () -> Void
     @EnvironmentObject var app: AppState
+    private func msg2(guest: Bool, canAd: Bool) -> String {
+        if canAd || !guest { return T.t("Vui lòng mở khoá trước.", "Please unlock first.") }
+        if p.guestAd && p.unlocksLeft == 0 { return T.t("Hôm nay bạn đã mở hết số tập dành cho khách.", "You've used today's guest unlocks.") }
+        if p.guestAd && p.adsLeft <= 0 { return T.t("Bạn đã xem hết lượt quảng cáo hôm nay.", "You've used all of today's ads.") }
+        return T.t("Đăng nhập để mở khoá và xem tiếp.", "Sign in to unlock and keep watching.")
+    }
+    private func note(guest: Bool) -> String {
+        let n = p.adsRemaining > 0 ? p.adsRemaining : max(1, p.adsPerUnlock)
+        var left = T.t("Cần xem \(n) quảng cáo · còn \(p.adsLeft) lượt hôm nay.", "Needs \(n) ad(s) · \(p.adsLeft) left today.")
+        if guest, let k = p.unlocksLeft { left = T.t("Tính là 1 trong \(k) tập còn được mở bằng quảng cáo hôm nay.", "Counts as 1 of the \(k) ad unlocks left today.") }
+        var s = T.t("Mở tập \(p.number)", "Unlocks episode \(p.number)") + (guest ? T.t(", không cần đăng nhập", ", no sign-in needed") : "") + ". " + left
+        if !compact { s += "\n" + T.t("Xem hết quảng cáo để mở tập (nút “Bỏ qua” ở góc trên bên phải sẽ huỷ lượt mở).", "Watch the whole ad to unlock (Skip at the top right cancels the unlock).") }
+        return s
+    }
     var body: some View {
-        let bonus = T.num(app.site?.signupBonus ?? 0)
-        let n = p.adsRemaining > 0 ? p.adsRemaining : p.adsPerUnlock
-        let adLabel = n > 1 ? T.t("Xem \(n) quảng cáo để mở", "Watch \(n) ads to unlock") : T.t("Xem quảng cáo để mở tập này", "Watch an ad to unlock")
-        let msg = T.t("Tập \(p.number) là nội dung trả phí.\nVui lòng mở khoá trước.", "This episode is premium content.\nPlease unlock first.")
-        let fs: CGFloat = compact ? 13.5 : 16
-        let note = Color.white.opacity(0.6)
-        // Kieu app mau: vi credit goc phai, 2 dong thong bao, nut do "Xem quang cao", nut bac "Mo khoa tat ca tap".
+        // Giong lockHtml web (2026-12-05): "Tap nay la noi dung tra phi", nut do xem quang cao + ghi chu,
+        // link nho mo bang credit, nut bac "Mo khoa tat ca tap" luon sang trang Hoi vien (ca khach).
+        let guest = p.needLogin
+        let canAd = guest ? (p.guestAd && p.adsLeft > 0 && (p.unlocksLeft == nil || p.unlocksLeft! > 0)) : (p.unlockByAd && p.adsLeft > 0)
+        let canCredit = guest ? (p.guestCredit && p.credits >= p.price) : true
         ZStack(alignment: .topLeading) {
             if let s = series { Cover(series: s, wide: s.wide) }
             Color(hex: 0x08080C, alpha: 0.88)
             GeometryReader { g in ScrollView {
                 VStack(spacing: compact ? 6 : 11) {
-                    if p.needLogin {
-                        let canAd = p.guestAd && p.adsLeft > 0 && (p.unlocksLeft == nil || p.unlocksLeft! > 0)
-                        if canAd {
-                            Text(msg).font(.bv(fs, .semibold)).foregroundColor(.white).multilineTextAlignment(.center).lineSpacing(3)
-                            LockPill(text: adLabel, kind: 0, compact: compact, enabled: !busy, action: onAd)
-                            Text(T.t("Không cần đăng nhập", "No sign-in needed") + (p.unlocksLeft.map { T.t(" · còn \($0) tập hôm nay", " · \($0) left today") } ?? ""))
-                                .font(.bv(11.5)).foregroundColor(note)
-                            if p.guestCredit && p.credits >= p.price {
-                                LockPill(text: T.t("Mở khoá bằng \(T.num(p.price)) credit (có \(T.num(p.credits)))", "Unlock for \(T.num(p.price)) credits (have \(T.num(p.credits)))"),
-                                         kind: 2, compact: compact, enabled: !busy, action: onCredit)
-                            }
-                            LockPill(text: T.t("Đăng nhập để mở khoá tất cả tập", "Sign in to unlock all episodes"), kind: 1, compact: compact) { UIState.shared.loginSheet = true }
-                        } else {
-                            let pre = p.guestAd && p.unlocksLeft == 0 ? T.t("Hôm nay bạn đã mở hết số tập dành cho khách.", "You've used today's guest unlocks.")
-                                : (p.guestAd && p.adsLeft <= 0 ? T.t("Bạn đã xem hết lượt quảng cáo hôm nay.", "You've used all of today's ads.")
-                                   : T.t("Tập \(p.number) là nội dung trả phí.", "This episode is premium content."))
-                            Text(pre + "\n" + T.t("Đăng nhập để mở khoá và xem tiếp.", "Sign in to unlock and keep watching."))
-                                .font(.bv(fs, .semibold)).foregroundColor(.white).multilineTextAlignment(.center).lineSpacing(3)
-                            LockPill(text: T.t("Đăng nhập", "Sign in"), kind: 0, compact: compact) { UIState.shared.loginSheet = true }
-                            LockPill(text: T.t("Đăng ký — tặng \(bonus) credit", "Sign up — get \(bonus) credits"), kind: 1, compact: compact) { Router.shared.go(.login(register: true)) }
-                        }
-                    } else {
-                        Text(msg).font(.bv(fs, .semibold)).foregroundColor(.white).multilineTextAlignment(.center).lineSpacing(3)
-                        if p.unlockByAd && p.adsLeft > 0 {
-                            LockPill(text: adLabel, kind: 0, compact: compact, enabled: !busy, action: onAd)
-                            Text(T.t("Còn \(p.adsLeft) lượt quảng cáo hôm nay", "\(p.adsLeft) ads left today")).font(.bv(11.5)).foregroundColor(note)
-                        }
-                        LockPill(text: T.t("Mở khoá bằng \(T.num(p.price)) credit", "Unlock for \(T.num(p.price)) credits"), kind: 2, compact: compact, enabled: !busy, action: onCredit)
-                        LockPill(text: T.t("Mở khoá tất cả tập", "Unlock all episodes"), kind: 1, compact: compact) { Router.shared.toTab(1) }
+                    VStack(spacing: 2) {
+                        Text(T.t("Tập này là nội dung trả phí.", "This episode is premium content.")).font(.bv(compact ? 14.5 : 18, .heavy)).foregroundColor(.white)
+                        Text(msg2(guest: guest, canAd: canAd)).font(.bv(compact ? 12.5 : 14.5)).foregroundColor(Color.white.opacity(0.78))
+                    }.multilineTextAlignment(.center).padding(.bottom, compact ? 0 : 6)
+                    if canAd {
+                        LockPill(text: T.t("Xem quảng cáo để mở tập \(p.number)", "Watch Ad To Unlock Episode \(p.number)"), kind: 0, compact: compact, enabled: !busy, action: onAd)
+                        Text(note(guest: guest)).font(.bv(compact ? 10.5 : 12.5)).foregroundColor(Color.white.opacity(0.7))
+                            .multilineTextAlignment(.center).lineSpacing(2).frame(maxWidth: 330)
+                    } else if guest {
+                        LockPill(text: T.t("Đăng nhập để mở khoá", "Sign in to unlock"), kind: 0, compact: compact) { UIState.shared.loginSheet = true }
                     }
+                    if canCredit {
+                        HStack(spacing: 4) {
+                            Text(T.t("hoặc mở bằng", "or unlock with")).underline()
+                            Coin(size: 13)
+                            Text(T.t("\(T.num(p.price)) credit", "\(T.num(p.price)) credits")).underline()
+                        }
+                        .font(.bv(13, .semibold)).foregroundColor(Color.white.opacity(0.8))
+                        .padding(.horizontal, 8).padding(.vertical, 2).contentShape(Rectangle())
+                        .onTap { if !busy { onCredit() } }
+                    }
+                    LockPill(text: T.t("Mở khoá tất cả tập", "Unlock all episodes"), kind: 1, compact: compact) { UIState.shared.fullscreen = false; Router.shared.go(.vip) }
                 }
                 .padding(.horizontal, 18).padding(.vertical, compact ? 10 : 56).padding(.top, compact ? 24 : 0)
                 .frame(width: g.size.width)
@@ -924,7 +928,7 @@ private struct LockOverlay: View {
             }.scrollDisabled(!compact) }
             BackCircle().padding(.top, compact ? 0 : topInset).padding(compact ? 6 : 12)
             // Vi credit: so credit + nut "+" (mo trang Nhan thuong)
-            if !p.needLogin {
+            if !p.needLogin || p.guestCredit {
                 HStack {
                     Spacer()
                     HStack(spacing: 5) {
@@ -951,7 +955,7 @@ private struct LockPill: View {
     let action: () -> Void
     var body: some View {
         let bg: AnyShapeStyle = kind == 0 ? AnyShapeStyle(LinearGradient(colors: [Color(hex: 0xFF4A5C), Color(hex: 0xE81F3A)], startPoint: .leading, endPoint: .trailing))
-            : kind == 1 ? AnyShapeStyle(LinearGradient(colors: [Color(hex: 0xF1F1F4), Color(hex: 0xC9C9D1)], startPoint: .leading, endPoint: .trailing))
+            : kind == 1 ? AnyShapeStyle(LinearGradient(colors: [Color(hex: 0xBFC0C7), Color(hex: 0xFFFFFF), Color(hex: 0xA9AAB3), Color(hex: 0xE6E6EB)], startPoint: .leading, endPoint: .trailing))
             : AnyShapeStyle(Color.white.opacity(0.12))
         Text(text).font(.bv(compact ? 13.5 : 15, kind == 2 ? .semibold : .bold)).foregroundColor(kind == 1 ? Color(hex: 0x1A1A1F) : .white)
             .lineLimit(1).minimumScaleFactor(0.8)
