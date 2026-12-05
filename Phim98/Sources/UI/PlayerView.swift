@@ -32,6 +32,7 @@ struct PlayerView: View {
     @State private var busy = false
     @State private var fav = false
     @State private var tab = 0
+    @State private var dragY: CGFloat = 0     // reel: dang vuot len / xuong
     private let saveTimer = Timer.publish(every: 10, on: .main, in: .common).autoconnect()
 
     init(seriesId: Int, epId: Int, offline: Bool) {
@@ -58,7 +59,7 @@ struct PlayerView: View {
     private var subOn: Bool { subLang != nil && !tracks.isEmpty }
     private var curTrack: SubTrack? { subOn ? (tracks.first { $0.lang == subLang } ?? tracks.first) : nil }
     private var subName: String { curTrack.map { $0.label.isEmpty ? $0.lang : $0.label } ?? T.t("Tắt", "Off") }
-    private var playable: Bool { (play != nil && play?.youtube != true) || offItem != nil }
+    private var playable: Bool { play != nil || offItem != nil }
 
     // MARK: Giao dien
 
@@ -111,23 +112,97 @@ struct PlayerView: View {
     /// Phan video (YouTube hoac AVPlayer) + phu de + vong xoay khi dang tai.
     @ViewBuilder private func video(zoom: Bool, subBottom: CGFloat, h: CGFloat) -> some View {
         ZStack {
-            if play?.youtube == true { YoutubeView(id: play?.src ?? "").id(play?.src ?? "") }
-            else if locked == nil && error == nil {
-                VideoSurface(player: m.player, fill: zoom)
+            if locked == nil && error == nil {
+                if play?.youtube == true { YtSurface(web: m.web).allowsHitTesting(false) }
+                else { VideoSurface(player: m.player, fill: zoom) }
                 if let t = m.cueText, subOn {
                     VStack { Spacer(); SubText(t: t, size: zoom ? 17 : max(13, h * 0.065)).padding(.horizontal, 16).padding(.bottom, h * subBottom) }
                         .allowsHitTesting(false)
                 }
             }
             if !loaded || (m.buffering && playable) { ProgressView().tint(.white).scaleEffect(1.3).allowsHitTesting(false) }
+            if play?.youtube == true, m.ytError != nil, let id = play?.src {
+                WBtn(T.t("Không phát được? Mở trên YouTube ›", "Can't play? Open on YouTube ›"), size: .sm) {
+                    if let u = URL(string: "https://www.youtube.com/watch?v=\(id)") { UIApplication.shared.open(u) }
+                }
+            }
+        }
+    }
+
+    /// Anh tap ke tiep / truoc hien khi dang vuot (giong slide ben web).
+    private func epPreview(_ e: Episode) -> some View {
+        ZStack {
+            Color.black
+            Color.clear.overlay(
+                AsyncImage(url: e.thumbURL ?? series?.coverURL(720)) { ph in
+                    if case .success(let i) = ph { i.resizable().scaledToFill() } else { Color.clear }
+                }
+            ).clipped().opacity(0.55)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.bv(17, .bold)).foregroundColor(.white).lineLimit(2)
+                Text(T.t("Tập \(e.number)", "EP. \(e.number)") + (episodes.isEmpty ? "" : " / \(episodes.count)")).font(.bv(13.5)).foregroundColor(Color.white.opacity(0.85))
+            }
+            .padding(.leading, 16).padding(.trailing, 86).padding(.bottom, 22)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// Vuot xong: truot han sang tap moi roi doi tap.
+    private func slide(to id: Int, dir: CGFloat, h: CGFloat) {
+        withAnimation(.easeOut(duration: 0.22)) { dragY = dir * h }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.23) {
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { cur = id; dragY = 0 }
         }
     }
 
     // ================= Phim doc: kieu reel =================
     private func reel(_ g: GeometryProxy) -> some View {
+        let h = g.size.height + g.safeAreaInsets.top
+        let w = g.size.width
+        return ZStack {
+            if dragY != 0, let p = prevEp { epPreview(p).offset(y: dragY - h) }
+            if dragY != 0, let n = nextEp { epPreview(n).offset(y: dragY + h) }
+            reelPage(g).offset(y: dragY)
+        }
+        .frame(width: w, height: h)
+        .clipped()
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { loc in
+            guard playable else { return }
+            if loc.x < w / 3 { m.seek(max(0, m.time - 10)); toast(T.t("« 10 giây", "« 10 s")) }
+            else if loc.x > w * 2 / 3 { m.seek(m.time + 10); toast(T.t("10 giây »", "10 s »")) }
+            else { m.toggle() }
+        }
+        .onTapGesture { if playable { m.toggle() } }
+        .gesture(DragGesture(minimumDistance: 14)
+            .onChanged { v in
+                guard panel == nil, abs(v.translation.height) > abs(v.translation.width) else { return }
+                var dy = v.translation.height
+                if (dy < 0 && nextEp == nil) || (dy > 0 && prevEp == nil) { dy *= 0.25 }
+                dragY = dy
+            }
+            .onEnded { v in
+                let dy = v.translation.height, pdy = v.predictedEndTranslation.height
+                if abs(dy) > abs(v.translation.width) {
+                    if (dy < -h * 0.18 || pdy < -h * 0.45), let n = nextEp { slide(to: n.id, dir: -1, h: h); return }
+                    if (dy > h * 0.18 || pdy > h * 0.45), let p = prevEp { slide(to: p.id, dir: 1, h: h); return }
+                    if dy < -h * 0.18 && nextEp == nil && !episodes.isEmpty { toast(T.t("Bạn đã xem hết các tập hiện có.", "You've reached the latest episode.")) }
+                }
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { dragY = 0 }
+            })
+        .ignoresSafeArea(edges: .top)
+    }
+
+    private func reelPage(_ g: GeometryProxy) -> some View {
         let top = g.safeAreaInsets.top
         return ZStack {
-            if let s = series, play == nil && offItem == nil { Cover(series: s, big: true).opacity(0.45) }
+            Color.black
+            if play == nil && offItem == nil {
+                if epIndex >= 0, episodes[epIndex].thumb != nil { epPreview(episodes[epIndex]) }
+                else if let s = series { Cover(series: s, big: true).opacity(0.45) }
+            }
             video(zoom: true, subBottom: 0.21, h: g.size.height + top)
             LinearGradient(stops: [.init(color: Color(hex: 0, alpha: 0.4), location: 0), .init(color: .clear, location: 0.18),
                                    .init(color: .clear, location: 0.6), .init(color: Color(hex: 0, alpha: 0.7), location: 1)], startPoint: .top, endPoint: .bottom)
@@ -161,14 +236,6 @@ struct PlayerView: View {
             if let p = locked { LockOverlay(series: series, p: p, busy: busy, topInset: top, onCredit: { unlockCredit(p) }, onAd: { adFor = p.id }) }
             if let e = error { ZStack { Color(hex: 0x08080C, alpha: 0.8); ErrorBox(msg: e) { reloadTick += 1 } } }
         }
-        .contentShape(Rectangle())
-        .onTapGesture { if playable { m.toggle() } }
-        .gesture(DragGesture(minimumDistance: 20).onEnded { v in
-            let dy = v.translation.height
-            guard abs(dy) > abs(v.translation.width) else { return }
-            if dy < -140, let n = nextEp { cur = n.id } else if dy > 140, let p = prevEp { cur = p.id }
-        })
-        .ignoresSafeArea(edges: .top)
     }
 
     // ================= Phim ngang =================
@@ -316,6 +383,8 @@ struct PlayerView: View {
         let start = h?.episodeId == cur ? (h?.position ?? 0) : 0
         if let it = offItem {
             m.load(Downloads.file(it.epId), start: start)
+        } else if let p = play, p.youtube, let src = p.src {
+            m.loadYouTube(src, start: start)
         } else if let p = play, !p.youtube, let src = p.src {
             // Da tai ve roi thi phat ban tren may cho nhanh.
             if let it = local, FileManager.default.fileExists(atPath: Downloads.file(it.epId).path) { m.load(Downloads.file(it.epId), start: start) }
@@ -369,6 +438,14 @@ struct PlayerView: View {
         if dl.isDone(p.id) { toast(T.t("Tập này đã được tải", "Already downloaded")); return }
         if dl.active[p.id] != nil { toast(T.t("Đang tải…", "Downloading…")); return }
         if p.youtube { toast(T.t("Tập YouTube không tải về được.", "YouTube episodes can't be downloaded.")); return }
+        if app.site?.downloadVipOnly == true && app.user?.vip != true {
+            ui.ask(T.t("Tải phim dành cho hội viên", "Downloads are for members"),
+                   T.t("Chỉ hội viên VIP mới tải được phim để xem offline.", "Only VIP members can download episodes to watch offline."),
+                   T.t("Xem gói VIP", "See VIP plans")) {
+                if app.user == nil { ui.loginSheet = true } else { Router.shared.toTab(1) }
+            }
+            return
+        }
         NewEps.askPermission()
         dl.start(series: s, ep: Episode(id: p.id, number: p.number, access: p.access))
         toast(T.t("Đang tải tập \(p.number)…", "Downloading EP. \(p.number)…"))
@@ -826,7 +903,7 @@ private struct LockOverlay: View {
                 .padding(.horizontal, 20).padding(.vertical, compact ? 14 : 56)
                 .frame(width: g.size.width)
                 .frame(minHeight: g.size.height)
-            } }
+            }.scrollDisabled(!compact) }
             BackCircle().padding(.top, compact ? 0 : topInset).padding(compact ? 8 : 12)
         }
     }

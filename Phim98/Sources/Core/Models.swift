@@ -172,6 +172,8 @@ struct Site: Decodable {
     @Def<Empty<Plan>> var vipPlans: [Plan]
     @Def<Ten> var defaultEpPrice: Int
     @Def<Two> var vipCheckinMultiplier: Int
+    /// Admin bat: chi hoi vien VIP duoc tai phim xem offline.
+    @Def<False> var downloadVipOnly: Bool
     var ads: AdsCfg?
     var user: User?
     @Def<False> var isGuest: Bool
