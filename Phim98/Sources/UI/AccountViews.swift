@@ -16,59 +16,74 @@ struct VipView: View {
     @EnvironmentObject var ui: UIState
     @State private var sel: String? = nil
 
+    private var plans: [Plan] { (app.site?.vipPlans ?? []).filter { $0.credits > 0 } }
+    private var selId: String? { sel ?? (plans.first { $0.unit == "week" } ?? plans.first)?.id }
+    private var maxDay: Double { plans.map { $0.days > 0 ? Double($0.credits) / Double($0.days) : 0 }.max() ?? 0 }
+    private var mult: Int { app.site?.vipCheckinMultiplier ?? 2 }
+    private var subtitle: String {
+        if let u = app.user, u.vip { return T.t("Đang là hội viên · hết hạn (T.date(u.vipUntil))", "Member · expires (T.date(u.vipUntil))") }
+        return T.t("Mọi tập phim. Không chờ đợi. Không quảng cáo.", "Every episode. No waiting. No ads.")
+    }
+    private func note(_ p: Plan) -> String {
+        let md = maxDay
+        let save: Int = md > 0 && p.days > 0 ? Int(((1 - Double(p.credits) / Double(p.days) / md) * 100).rounded()) : 0
+        return save >= 5 ? T.t("Tiết kiệm (save)%", "Save (save)%") : T.t("Gia hạn khi hết hạn", "Renew when it ends")
+    }
+
     var body: some View {
-        let site = app.site
-        let u = app.user
-        let plans = (site?.vipPlans ?? []).filter { $0.credits > 0 }
-        let selId = sel ?? (plans.first { $0.unit == "week" } ?? plans.first)?.id
-        let maxDay = plans.map { $0.days > 0 ? Double($0.credits) / Double($0.days) : 0 }.max() ?? 0
-        let mult = site?.vipCheckinMultiplier ?? 2
         ZStack(alignment: .bottom) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(T.t("Xem không giới hạn", "Watch without limits")).font(.bv(30, .heavy)).foregroundColor(C.text)
-                        Text(u?.vip == true ? T.t("Đang là hội viên · hết hạn \(T.date(u!.vipUntil))", "Member · expires \(T.date(u!.vipUntil))")
-                             : T.t("Mọi tập phim. Không chờ đợi. Không quảng cáo.", "Every episode. No waiting. No ads."))
-                            .font(.bv(15)).foregroundColor(C.muted).lineSpacing(4).padding(.top, 6).padding(.bottom, 16)
-                        ForEach(plans) { p in
-                            let save = maxDay > 0 && p.days > 0 ? Int(((1 - Double(p.credits) / Double(p.days) / maxDay) * 100).rounded()) : 0
-                            PlanCard(p: p, on: p.id == selId, note: save >= 5 ? T.t("Tiết kiệm \(save)%", "Save \(save)%") : T.t("Gia hạn khi hết hạn", "Renew when it ends"))
-                                .onTap { sel = p.id }
-                                .padding(.bottom, 12)
-                        }
-                    }
-                    .padding(16).padding(.top, 8).padding(.bottom, 6 - 16 + 16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(LinearGradient(colors: [Color(hex: 0x17171F), Color(hex: 0x101016)], startPoint: .top, endPoint: .bottom))
-                    .clipShape(UnevenRounded(bottom: 26))
-                    VStack(alignment: .leading, spacing: 16) {
-                        Feat(hot: true, text: T.t("Mở khoá mọi tập của mọi phim", "Unlock every episode of every title"))
-                        Feat(hot: false, text: T.t("Không cần xem quảng cáo để mở tập", "No ads needed to unlock episodes"))
-                        Feat(hot: false, text: T.t("Phim mới cập nhật mỗi tuần", "New titles every week"))
-                        Feat(hot: false, text: T.t("Điểm danh nhận x\(mult) credit", "x\(mult) credits from check-in"))
-                        Feat(hot: false, text: T.t("Phụ đề cho mọi phim", "Subtitles for every title"))
-                    }.padding(.horizontal, 16).padding(.vertical, 18)
+                    header
+                    feats
                     if plans.isEmpty {
                         EmptyState(text: T.t("Hãy nhận credit miễn phí mỗi ngày.", "Earn free credits every day."), btn: T.t("Nhận thưởng", "Rewards")) { Router.shared.go(.rewards) }
                     }
                 }
                 .padding(.bottom, 140)
             }
-            if let p = plans.first(where: { $0.id == selId }) {
-                VStack(spacing: 0) {
-                    Text(T.t("Đổi \(CR) \(T.num(p.credits)) credit", "Use \(CR) \(T.num(p.credits)) credits")).font(.bv(18, .heavy)).foregroundColor(Color(hex: 0x111111))
-                        .frame(maxWidth: .infinity).frame(height: 56)
-                        .background(LinearGradient(colors: [Color(hex: 0xF7F7F9), Color(hex: 0xC9CAD2), Color(hex: 0xF2F2F5)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .clipShape(Capsule())
-                        .onTap { buy(p) }
-                    Text(T.t("Nhận credit miễn phí ở mục Nhận thưởng.", "Earn free credits in Rewards.")).font(.bv(12.5)).foregroundColor(C.muted).padding(.top, 8)
-                }
-                .padding(.horizontal, 16).padding(.top, 22).padding(.bottom, 10)
-                .background(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: C.bg.opacity(0.92), location: 0.3), .init(color: C.bg, location: 1)], startPoint: .top, endPoint: .bottom))
-            }
+            if let p = plans.first(where: { $0.id == selId }) { buyBar(p) }
         }
         .task { if app.user != nil { await app.refresh() } }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(T.t("Xem không giới hạn", "Watch without limits")).font(.bv(30, .heavy)).foregroundColor(C.text)
+            Text(subtitle).font(.bv(15)).foregroundColor(C.muted).lineSpacing(4).padding(.top, 6).padding(.bottom, 16)
+            ForEach(plans) { (p: Plan) in
+                PlanCard(p: p, on: p.id == selId, note: note(p)).onTap { sel = p.id }.padding(.bottom, 12)
+            }
+        }
+        .padding(16).padding(.top, 8).padding(.bottom, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LinearGradient(colors: [Color(hex: 0x17171F), Color(hex: 0x101016)], startPoint: .top, endPoint: .bottom))
+        .clipShape(UnevenRounded(bottom: 26))
+    }
+
+    private var feats: some View {
+        let m = mult
+        return VStack(alignment: .leading, spacing: 16) {
+            Feat(hot: true, text: T.t("Mở khoá mọi tập của mọi phim", "Unlock every episode of every title"))
+            Feat(hot: false, text: T.t("Không cần xem quảng cáo để mở tập", "No ads needed to unlock episodes"))
+            Feat(hot: false, text: T.t("Phim mới cập nhật mỗi tuần", "New titles every week"))
+            Feat(hot: false, text: T.t("Điểm danh nhận x(m) credit", "x(m) credits from check-in"))
+            Feat(hot: false, text: T.t("Phụ đề cho mọi phim", "Subtitles for every title"))
+        }.padding(.horizontal, 16).padding(.vertical, 18)
+    }
+
+    private func buyBar(_ p: Plan) -> some View {
+        let silver = LinearGradient(colors: [Color(hex: 0xF7F7F9), Color(hex: 0xC9CAD2), Color(hex: 0xF2F2F5)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        let fade = LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: C.bg.opacity(0.92), location: 0.3), .init(color: C.bg, location: 1)], startPoint: .top, endPoint: .bottom)
+        return VStack(spacing: 0) {
+            Text(T.t("Đổi (CR) (T.num(p.credits)) credit", "Use (CR) (T.num(p.credits)) credits")).font(.bv(18, .heavy)).foregroundColor(Color(hex: 0x111111))
+                .frame(maxWidth: .infinity).frame(height: 56)
+                .background(silver).clipShape(Capsule())
+                .onTap { buy(p) }
+            Text(T.t("Nhận credit miễn phí ở mục Nhận thưởng.", "Earn free credits in Rewards.")).font(.bv(12.5)).foregroundColor(C.muted).padding(.top, 8)
+        }
+        .padding(.horizontal, 16).padding(.top, 22).padding(.bottom, 10)
+        .background(fade)
     }
 
     private func buy(_ p: Plan) {
