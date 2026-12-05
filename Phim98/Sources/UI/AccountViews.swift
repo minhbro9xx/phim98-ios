@@ -692,6 +692,7 @@ private struct AccountModal: View {
     @State private var delOpen = false
     @State private var delPass = ""
     @State private var delErr = ""
+    @State private var contentH: CGFloat = 0
     var body: some View {
         WebModal(onDismiss: { ui.modal = nil }) {
             ScrollView {
@@ -746,8 +747,10 @@ private struct AccountModal: View {
                             }
                     }
                 }
+                .background(GeometryReader { g in Color.clear.preference(key: ContentH.self, value: g.size.height) })
             }
-            .frame(maxHeight: 560)
+            .frame(height: contentH > 0 ? min(contentH, 560) : nil)
+            .onPreferenceChange(ContentH.self) { contentH = $0 }
         }
         .onAppear { if app.user == nil { ui.modal = nil } }
     }
@@ -781,7 +784,7 @@ struct LedgerView: View {
                         Text(T.t("Số dư credit", "Credit balance")).font(.bv(15)).foregroundColor(C.muted)
                         Text("\(CR) \(T.num(app.credits))").font(.bv(26, .heavy)).foregroundColor(C.text)
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                    WBtn(T.t("✦ Nhận credit miễn phí", "✦ Earn free credits")) { Router.shared.go(.rewards) }
+                    WBtn(T.t("✦ Nhận credit miễn phí", "✦ Earn free credits")) { Router.shared.go(.rewards) }.fixedSize()
                 }
                 .padding(18)
                 .background(LinearGradient(colors: [Color(hex: 0x2B1530), Color(hex: 0x1B1626)], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -818,4 +821,10 @@ struct LedgerView: View {
         }
         .task { await l.load() }
     }
+}
+
+/// Chieu cao noi dung, de hop thoai chi cao vua du (toi da 560) giong Android.
+private struct ContentH: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
