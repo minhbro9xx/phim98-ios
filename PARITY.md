@@ -115,7 +115,25 @@ Ký hiệu: ✅ đã giống Android · ➕ trước thiếu, nay đã thêm · 
 | 19 Player tập miễn phí | ✅ khung | Tập 29 là video YouTube; máy CI bị YouTube chặn nên không có hình (không phải lỗi app) |
 | 20 Player tập khoá | ✅ | Nội dung bị tràn ngang, cắt chữ bên phải; nay căn giữa như Android |
 
+### Màn hình đã đăng nhập (tài khoản giả trên máy)
+
+Không tạo tài khoản trên máy chủ thật. Khi chụp ảnh tự động, cả hai app được nạp một tài khoản giả "Demo" (150 credit, VIP hoặc không VIP), chỉ nằm trong máy:
+- iOS: tham số `-user vip|free`, chỉ có tác dụng khi kèm `-shot`.
+- Android: `AppState.mockUser`, chỉ dùng trong test ParityShots.
+
+Dữ liệu lấy từ máy chủ (số dư ở Nhận thưởng, Lịch sử credit) vẫn là của khách, nên hai app cùng hiện số dư 0 và “Bạn cần đăng nhập”. Phần đó giống nhau ở cả hai bản.
+
+| Màn hình | Kết quả | Đã sửa |
+|---|---|---|
+| 31 Hội viên (đang là VIP) | ✅ “Đang là hội viên · hết hạn 01/01/2027” | — |
+| 37 Hội viên (đã đăng nhập, chưa VIP) | ✅ | — |
+| 32 Tôi (VIP) | ✅ avatar vàng, nhãn VIP, ID, email, menu Lịch sử credit / Tài khoản / Đăng xuất | — |
+| 33 Tôi (chưa VIP) | ✅ có banner Tham gia Hội viên | — |
+| 34 Nhận thưởng (đã đăng nhập) | ✅ có “Lịch sử credit ›” | — |
+| 35 Hộp thoại Tài khoản | ✅ | Hộp thoại cao cố định 560, thừa khoảng trống; nay cao vừa nội dung |
+| 36 Lịch sử credit | ✅ | Nút “✦ Nhận credit miễn phí” bị xuống 2 dòng |
+
 ## 9. Chưa kiểm được
 
-- **Các màn hình chỉ có khi đã đăng nhập** (VIP đang dùng, lịch sử credit có giao dịch, hộp thoại Tài khoản): chỉ so qua code. Không tạo được tài khoản demo trên máy chủ thật, vì việc ghi thẳng vào database đã bị chặn.
+- **Thao tác thật khi đã đăng nhập** (mua VIP, đổi mật khẩu, xoá tài khoản, lịch sử credit có giao dịch): giao diện đã so bằng tài khoản giả ở trên. Phần gọi máy chủ chỉ so qua code, vì không tạo tài khoản trên máy chủ thật.
 - **Phim ngang:** máy chủ hiện chưa có phim ngang nào, nên ảnh “series ngang” và “player ngang” không chụp được. Code đã chép theo Android.
