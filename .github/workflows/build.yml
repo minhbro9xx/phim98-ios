@@ -1,0 +1,55 @@
+# Build Phim98 iOS (chua ky) tren may Mac cua GitHub -> file Phim98.ipa trong Release "latest".
+# Cai vao iPhone / iPad bang Sideloadly (tu ky bang Apple ID cua ban). Xem HUONG-DAN-CAI.md.
+name: Build iOS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Chon Xcode moi nhat
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)" && xcodebuild -version
+
+      - name: Tao project Xcode
+        run: brew install xcodegen && xcodegen generate
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -project Phim98.xcodeproj -scheme Phim98 -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build-full.log | grep -E "error:|warning: .*(deprecated|unused)|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build-full.log
+
+      - name: Dong goi IPA
+        if: success()
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Phim98.app Payload/
+          zip -qry Phim98.ipa Payload
+          ls -la Phim98.ipa
+
+      - name: Tom tat loi
+        if: always()
+        run: |
+          { echo "commit: $GITHUB_SHA"; echo "result: ${{ job.status }}"; echo; grep -E "error:|BUILD (SUCCEEDED|FAILED)" build-full.log | sort -u | head -200 || true; } > build-log.txt
+          tail -c 200000 build-full.log > build-tail.txt || true
+
+      - name: Dang len Release latest
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Phim98 iOS (ban moi nhat)" --notes "Tu dong build tu nhanh main. Tai Phim98.ipa roi cai bang Sideloadly." --prerelease
+          gh release upload latest build-log.txt build-tail.txt --clobber
+          if [ -f Phim98.ipa ]; then gh release upload latest Phim98.ipa --clobber; fi
