@@ -16,8 +16,8 @@ struct VipView: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var ui: UIState
     @State private var sel: String? = nil
-    private let ink = Color(hex: 0x18181B)
-    private let grey = Color(hex: 0x6B6B74)
+    private let ink = C.text
+    private let grey = C.muted
 
     private var plans: [Plan] { (app.site?.vipPlans ?? []).filter { $0.credits > 0 } }
     private var selId: String? { sel ?? (plans.first { $0.unit == "week" } ?? plans.first)?.id }
@@ -30,7 +30,7 @@ struct VipView: View {
     private func note(_ p: Plan) -> String {
         let md = maxDay
         let save: Int = md > 0 && p.days > 0 ? Int(((1 - Double(p.credits) / Double(p.days) / md) * 100).rounded()) : 0
-        return save >= 5 ? T.t("Tiết kiệm \(save)%", "Save \(save)%") : T.t("Gia hạn khi hết hạn", "Renew when it ends")
+        return save >= 5 ? T.t("Tiết kiệm \(save)%", "Save \(save)%") : ""
     }
 
     var body: some View {
@@ -50,7 +50,7 @@ struct VipView: View {
                 if let p = plans.first(where: { $0.id == selId }) { buyBar(p) }
             }
         }
-        .background(Color.white.ignoresSafeArea())
+        .background(C.bg.ignoresSafeArea())
         .task { if app.user != nil { await app.refresh() } }
     }
 
@@ -69,14 +69,14 @@ struct VipView: View {
                 }
             }
             .frame(height: 52).padding(.horizontal, 8)
-            Rectangle().fill(Color(hex: 0xECECF0)).frame(height: 1)
+            Rectangle().fill(C.line).frame(height: 1)
         }
-        .background(Color.white.ignoresSafeArea(edges: .top))
+        .background(C.bg.ignoresSafeArea(edges: .top))
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(T.t("Xem không giới hạn", "Watch Without Limits")).font(.bv(31, .heavy)).foregroundColor(Color(hex: 0x111111))
+            Text(T.t("Xem không giới hạn", "Watch Without Limits")).font(.bv(31, .heavy)).foregroundColor(C.text)
             Text(subtitle).font(.bv(15)).foregroundColor(grey).lineSpacing(4).padding(.top, 6).padding(.bottom, 14)
             ForEach(plans) { (p: Plan) in
                 PlanCard(p: p, on: p.id == selId, note: note(p)).onTap { sel = p.id }.padding(.bottom, 10)
@@ -84,41 +84,38 @@ struct VipView: View {
         }
         .padding(16).padding(.top, 6).padding(.bottom, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LinearGradient(colors: [Color(hex: 0xF4F4F6), Color(hex: 0xECECF0)], startPoint: .top, endPoint: .bottom))
+        .background(LinearGradient(colors: [Color(hex: 0x17171F), Color(hex: 0x101016)], startPoint: .top, endPoint: .bottom))
         .clipShape(UnevenRounded(bottom: 26))
     }
 
     private var feats: some View {
-        let m = mult
         let dlVip = app.site?.downloadVipOnly ?? false
         let name = app.site?.siteName ?? "Phim98"
         return VStack(alignment: .leading, spacing: 16) {
-            if dlVip { Feat(hot: true, text: T.t("Tải tập phim về xem không cần mạng", "Download episodes to watch offline"), icon: Ic.down) }
-            Feat(hot: !dlVip, text: T.t("Mở khoá mọi tập của mọi phim \(name)", "Unlimited access to every \(name) series"), icon: Ic.crown)
-            Feat(hot: false, text: T.t("Phim mới cập nhật mỗi tuần", "New episodes every week"))
-            Feat(hot: false, text: T.t("Không cần xem quảng cáo để mở tập", "Never watch an ad to unlock an episode"))
-            Feat(hot: false, text: T.t("Điểm danh nhận x\(m) credit", "x\(m) credits from check-in"))
+            if dlVip { Feat(hot: true, text: T.t("Tải phim về xem không cần mạng", "Download to watch offline"), icon: Ic.down) }
+            Feat(hot: !dlVip, text: T.t("Mở khoá tất cả phim", "Unlock every series"), icon: Ic.crown)
+            Feat(hot: false, text: T.t("Phim mới mỗi tuần", "New episodes every week"))
+            Feat(hot: false, text: T.t("Không cần xem quảng cáo", "No ads"))
         }.padding(.horizontal, 16).padding(.vertical, 18)
     }
 
     private func buyBar(_ p: Plan) -> some View {
-        let dark = LinearGradient(colors: [Color(hex: 0x2B2B31), Color(hex: 0x3F3F47), Color(hex: 0x74747D), Color(hex: 0x3A3A41), Color(hex: 0x24242A)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        let dark = LinearGradient(colors: [Color(hex: 0xCFCFD6), Color(hex: 0xFFFFFF), Color(hex: 0xB9B9C2), Color(hex: 0xE9E9EE)], startPoint: .topLeading, endPoint: .bottomTrailing)
         return VStack(spacing: 0) {
-            Rectangle().fill(Color(hex: 0xECECF0)).frame(height: 1)
+            Rectangle().fill(C.line).frame(height: 1)
             VStack(spacing: 0) {
                 HStack(spacing: 6) {
-                    Text(T.t("Đổi", "Use")).font(.bv(18, .heavy)).foregroundColor(.white)
+                    Text(T.t("Đổi", "Use")).font(.bv(18, .heavy)).foregroundColor(Color(hex: 0x111111))
                     Coin(size: 22)
-                    Text(T.t("\(T.num(p.credits)) credit", "\(T.num(p.credits)) credits")).font(.bv(18, .heavy)).foregroundColor(.white)
+                    Text(T.t("\(T.num(p.credits)) credit", "\(T.num(p.credits)) credits")).font(.bv(18, .heavy)).foregroundColor(Color(hex: 0x111111))
                 }
                     .frame(maxWidth: .infinity).frame(height: 54)
                     .background(dark).clipShape(Capsule())
                     .onTap { buy(p) }
-                Text(T.t("Nhận credit miễn phí ở mục Nhận thưởng.", "Earn free credits in Rewards.")).font(.bv(12.5)).foregroundColor(grey).padding(.top, 8)
             }
             .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 10)
         }
-        .background(Color.white)
+        .background(C.bg)
     }
 
     private func restore() {
@@ -180,35 +177,35 @@ private struct PlanCard: View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 Text((T.en || p.name.trimmingCharacters(in: .whitespaces).isEmpty ? unitName(p) : p.name).uppercased())
-                    .font(.bv(12.5, .bold)).kerning(2.2).foregroundColor(Color(hex: 0x55555E))
+                    .font(.bv(12.5, .bold)).kerning(2.2).foregroundColor(Color(hex: 0xC9C7D6))
                 HStack(alignment: .lastTextBaseline, spacing: 4) {
                     Coin(size: on ? 28 : 24).alignmentGuide(.lastTextBaseline) { d in d[.bottom] - 3 }.padding(.trailing, 2)
-                    Text(T.num(p.credits)).font(.bv(on ? 30 : 26, .heavy)).foregroundColor(Color(hex: on ? 0x2A2A31 : 0x3A3A42))
-                    Text(" /" + (p.count > 1 ? "\(p.count) " : "") + unitWord(p.unit)).font(.bv(14)).foregroundColor(Color(hex: 0x6B6B74))
+                    Text(T.num(p.credits)).font(.bv(on ? 30 : 26, .heavy)).foregroundColor(C.text)
+                    Text(" /" + (p.count > 1 ? "\(p.count) " : "") + unitWord(p.unit)).font(.bv(14)).foregroundColor(C.muted)
                 }.padding(.vertical, 4)
-                Text("≈ \(T.vnd(p.vnd)) · \(note)").font(.bv(13)).foregroundColor(Color(hex: 0x6B6B74))
+                Text("≈ \(T.vnd(p.vnd))" + (note.isEmpty ? "" : " · \(note)")).font(.bv(13)).foregroundColor(C.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(on ? T.t("Đã chọn", "Selected") : T.t("Chọn", "Choose")).font(.bv(14, .bold)).foregroundColor(on ? .white : Color(hex: 0x111111))
+            Text(on ? T.t("Đã chọn", "Selected") : T.t("Chọn", "Choose")).font(.bv(14, .bold)).foregroundColor(on ? Color(hex: 0x111111) : C.text)
                 .padding(.horizontal, 16).padding(.vertical, 9)
-                .background(on ? Color(hex: 0x111111) : Color.clear).clipShape(Capsule())
-                .overlay(Capsule().stroke(on ? Color.clear : Color(hex: 0x3A3A42), lineWidth: 1))
+                .background(on ? Color.white : Color.clear).clipShape(Capsule())
+                .overlay(Capsule().stroke(on ? Color.clear : Color.white.opacity(0.45), lineWidth: 1))
                 .padding(.leading, 10)
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
         .background(
             ZStack {
-                on ? Color(hex: 0xFBFBFD) : Color.white
+                on ? Color(hex: 0x121219) : Color(hex: 0x0D0D12)
                 if on {
                     GeometryReader { g in
-                        RadialGradient(colors: [Color(hex: 0xFF5C8C, alpha: 0.16), .clear], center: .topLeading, startRadius: 0, endRadius: g.size.width * 0.7)
-                        RadialGradient(colors: [Color(hex: 0x50BEFF, alpha: 0.16), .clear], center: .topTrailing, startRadius: 0, endRadius: g.size.width * 0.7)
+                        RadialGradient(colors: [Color(hex: 0xFF4D6D, alpha: 0.25), .clear], center: .topLeading, startRadius: 0, endRadius: g.size.width * 0.7)
+                        RadialGradient(colors: [Color(hex: 0x50A0FF, alpha: 0.2), .clear], center: .topTrailing, startRadius: 0, endRadius: g.size.width * 0.7)
                     }
                 }
             }
         )
         .clipShape(shape)
-        .overlay(shape.stroke(Color(hex: on ? 0x9A9AA3 : 0xDCDCE2), lineWidth: 1))
+        .overlay(shape.stroke(Color.white.opacity(on ? 0.32 : 0.12), lineWidth: 1))
     }
 }
 
@@ -218,8 +215,8 @@ private struct Feat: View {
     var icon: IconDef = Ic.check
     var body: some View {
         HStack(spacing: 12) {
-            Ico(hot ? icon : Ic.check, 15, hot ? .white : Color(hex: 0x333333)).frame(width: 26, height: 26).background(hot ? Color(hex: 0xFF3D4F) : Color(hex: 0xECECF0)).clipShape(Circle())
-            Text(text).font(.bv(hot ? 16 : 15, hot ? .bold : .regular)).foregroundColor(Color(hex: hot ? 0x111111 : 0x222222))
+            Ico(hot ? icon : Ic.check, 15, hot ? .white : C.muted).frame(width: 26, height: 26).background(hot ? C.accent : C.surface2).clipShape(Circle())
+            Text(text).font(.bv(hot ? 16 : 15, hot ? .bold : .regular)).foregroundColor(hot ? C.text : Color(hex: 0xC9C7D6))
         }
     }
 }

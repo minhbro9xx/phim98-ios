@@ -21,7 +21,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            (vipPage ? Color.white : C.bg).ignoresSafeArea()
+            C.bg.ignoresSafeArea()
             VStack(spacing: 0) {
                 if !isPlayer && !vipPage && !(ui.headerHidden && router.top == nil && router.tab == 0) {
                     TopHeader(onRewards: router.top == .rewards).transition(.move(edge: .top).combined(with: .opacity))
@@ -38,7 +38,7 @@ struct RootView: View {
                                 .toolbar(.hidden, for: .navigationBar)
                         }
                 }
-                if showTabs { TabBar(active: active, light: vipPage) }
+                if showTabs { TabBar(active: active) }
             }
             .ignoresSafeArea(.keyboard, edges: .bottom)
 
@@ -60,7 +60,7 @@ struct RootView: View {
             }
         }
         .id(app.lang)
-        .preferredColorScheme(vipPage ? .light : .dark)
+        .preferredColorScheme(.dark)
     }
 
     @ViewBuilder private var tabContent: some View {

@@ -905,8 +905,6 @@ private struct LockOverlay: View {
                     }.multilineTextAlignment(.center).padding(.bottom, compact ? 0 : 6)
                     if canAd {
                         LockPill(text: T.t("Xem quảng cáo để mở tập \(p.number)", "Watch Ad To Unlock Episode \(p.number)"), kind: 0, compact: compact, enabled: !busy, action: onAd)
-                        Text(note(guest: guest)).font(.bv(compact ? 10.5 : 12.5)).foregroundColor(Color.white.opacity(0.7))
-                            .multilineTextAlignment(.center).lineSpacing(2).frame(maxWidth: 330)
                     } else if guest {
                         LockPill(text: T.t("Đăng nhập để mở khoá", "Sign in to unlock"), kind: 0, compact: compact) { UIState.shared.loginSheet = true }
                     }
