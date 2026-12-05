@@ -21,7 +21,7 @@ enum Prefs {
         set { d.set(newValue, forKey: "muted") }
     }
     static var autoSub: Bool {
-        get { d.object(forKey: "sub") as? Bool ?? true }
+        get { d.object(forKey: "sub") as? Bool ?? false }
         set { d.set(newValue, forKey: "sub") }
     }
     static var notifyNew: Bool {
