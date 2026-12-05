@@ -158,7 +158,7 @@ struct Coin: View {
                 .init(color: Color(hex: 0xFFD659), location: 0.35), .init(color: Color(hex: 0xF0A92E), location: 0.72),
                 .init(color: Color(hex: 0xC9801B), location: 1),
             ], center: UnitPoint(x: 0.35, y: 0.30), startRadius: 0, endRadius: size * 0.8))
-            Text("P").font(.custom("BeVietnamPro-ExtraBold", size: size * 0.55)).italic().foregroundColor(Color(hex: 0x8A560B))
+            Text("P").font(.custom("BeVietnamPro-ExtraBold", size: size * 0.55)).slant().foregroundColor(Color(hex: 0x8A560B))
         }
         .frame(width: size, height: size)
     }
@@ -174,14 +174,17 @@ struct Cover: View {
         ZStack {
             C.surface2
             if let url {
-                AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.15))) { phase in
-                    if case .success(let img) = phase { img.resizable().scaledToFill() } else { Color.clear }
-                }
+                Color.clear.overlay(
+                    AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.15))) { phase in
+                        if case .success(let img) = phase { img.resizable().scaledToFill() } else { Color.clear }
+                    }
+                ).clipped()
             } else {
                 LinearGradient(colors: [Color(hex: 0x3A2148), Color(hex: 0x1A1A26)], startPoint: .topLeading, endPoint: .bottomTrailing)
                 Text(series.title).font(.bv(12, .bold)).foregroundColor(C.text).multilineTextAlignment(.center).padding(10)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
     }
 }
@@ -361,10 +364,10 @@ struct RankNum: View {
         ZStack {
             ForEach(0..<8, id: \.self) { k in
                 let a = Double(k) * .pi / 4
-                Text("\(n)").font(.custom("BeVietnamPro-ExtraBold", size: 38)).italic().foregroundColor(Color(hex: 0, alpha: 0.6))
+                Text("\(n)").font(.custom("BeVietnamPro-ExtraBold", size: 38)).slant().foregroundColor(Color(hex: 0, alpha: 0.6))
                     .offset(x: CGFloat(cos(a) * 1.6), y: CGFloat(sin(a) * 1.6))
             }
-            Text("\(n)").font(.custom("BeVietnamPro-ExtraBold", size: 38)).italic().foregroundColor(.white)
+            Text("\(n)").font(.custom("BeVietnamPro-ExtraBold", size: 38)).slant().foregroundColor(.white)
         }
     }
 }
@@ -386,7 +389,7 @@ struct Poster: View {
                         }
                         Spacer()
                     }.padding(8)
-                    if let rank { RankNum(n: rank).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).padding(.leading, 6).offset(y: 6) }
+                    if let rank { RankNum(n: rank).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).padding(.leading, 6).padding(.bottom, 2) }
                 }
             }
             Text(s.title).font(.bv(14, .semibold)).foregroundColor(C.text).lineLimit(2).padding(.top, 9)
@@ -524,5 +527,12 @@ extension View {
     /// Bam khong hieu ung (giong tapNoRipple ben Android).
     func onTap(_ action: @escaping () -> Void) -> some View {
         contentShape(Rectangle()).onTapGesture(perform: action)
+    }
+}
+
+extension View {
+    /// Chu nghieng gia (font Be Vietnam Pro khong co ban Italic; Android tu nghieng nhu vay).
+    func slant(_ k: CGFloat = 0.2) -> some View {
+        transformEffect(CGAffineTransform(a: 1, b: 0, c: -k, d: 1, tx: k * 10, ty: 0))
     }
 }

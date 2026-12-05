@@ -222,7 +222,7 @@ private struct InfoCard: View {
             ForEach(Array(list.enumerated()), id: \.element.id) { i, s in
                 HStack(spacing: 0) {
                     if isRank {
-                        Text("\(i + 1)").font(.bv(18, .heavy)).italic().foregroundColor(RANK_COLORS[min(i, 2)]).padding(.leading, 4).frame(width: 22, alignment: .leading)
+                        Text("\(i + 1)").font(.bv(18, .heavy)).slant().foregroundColor(RANK_COLORS[min(i, 2)]).padding(.leading, 4).frame(width: 22, alignment: .leading)
                     }
                     Frame(ratio: 3 / 4, radius: 8) { Cover(series: s) }.frame(width: 42)
                     VStack(alignment: .leading, spacing: 1) {

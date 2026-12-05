@@ -48,7 +48,7 @@ private struct SeriesBody: View {
                         }
                         FlowLayout(spacing: 10) {
                             if let first {
-                                WBtn("▶ " + (resume != nil ? T.t("Xem tiếp tập \(first.number)", "Continue EP. \(first.number)") : T.t("Xem từ tập 1", "Watch from EP. 1")),
+                                WBtn("▶︎ " + (resume != nil ? T.t("Xem tiếp tập \(first.number)", "Continue EP. \(first.number)") : T.t("Xem từ tập 1", "Watch from EP. 1")),
                                      kind: .primary) { Router.shared.go(.player(seriesId: s.id, epId: first.id)) }
                             }
                             WBtn(fav ? T.t("♥ Đã thích", "♥ Liked") : T.t("♡ Yêu thích", "♡ Favorite")) { toggleFav(s.id) }
@@ -274,7 +274,7 @@ struct HRow: View {
     var body: some View {
         HStack(spacing: 0) {
             if let rank {
-                Text("\(rank)").font(.bv(20, .heavy)).italic().foregroundColor(rank <= 3 ? RANK_COLORS[rank - 1] : C.muted).frame(width: 30, alignment: .leading)
+                Text("\(rank)").font(.bv(20, .heavy)).slant().foregroundColor(rank <= 3 ? RANK_COLORS[rank - 1] : C.muted).frame(width: 30, alignment: .leading)
             }
             Cover(series: s).frame(width: 64, height: 86).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 0) {

@@ -21,13 +21,13 @@ struct VipView: View {
     private var maxDay: Double { plans.map { $0.days > 0 ? Double($0.credits) / Double($0.days) : 0 }.max() ?? 0 }
     private var mult: Int { app.site?.vipCheckinMultiplier ?? 2 }
     private var subtitle: String {
-        if let u = app.user, u.vip { return T.t("Đang là hội viên · hết hạn (T.date(u.vipUntil))", "Member · expires (T.date(u.vipUntil))") }
+        if let u = app.user, u.vip { return T.t("Đang là hội viên · hết hạn \(T.date(u.vipUntil))", "Member · expires \(T.date(u.vipUntil))") }
         return T.t("Mọi tập phim. Không chờ đợi. Không quảng cáo.", "Every episode. No waiting. No ads.")
     }
     private func note(_ p: Plan) -> String {
         let md = maxDay
         let save: Int = md > 0 && p.days > 0 ? Int(((1 - Double(p.credits) / Double(p.days) / md) * 100).rounded()) : 0
-        return save >= 5 ? T.t("Tiết kiệm (save)%", "Save (save)%") : T.t("Gia hạn khi hết hạn", "Renew when it ends")
+        return save >= 5 ? T.t("Tiết kiệm \(save)%", "Save \(save)%") : T.t("Gia hạn khi hết hạn", "Renew when it ends")
     }
 
     var body: some View {
@@ -67,7 +67,7 @@ struct VipView: View {
             Feat(hot: true, text: T.t("Mở khoá mọi tập của mọi phim", "Unlock every episode of every title"))
             Feat(hot: false, text: T.t("Không cần xem quảng cáo để mở tập", "No ads needed to unlock episodes"))
             Feat(hot: false, text: T.t("Phim mới cập nhật mỗi tuần", "New titles every week"))
-            Feat(hot: false, text: T.t("Điểm danh nhận x(m) credit", "x(m) credits from check-in"))
+            Feat(hot: false, text: T.t("Điểm danh nhận x\(m) credit", "x\(m) credits from check-in"))
             Feat(hot: false, text: T.t("Phụ đề cho mọi phim", "Subtitles for every title"))
         }.padding(.horizontal, 16).padding(.vertical, 18)
     }
@@ -76,7 +76,7 @@ struct VipView: View {
         let silver = LinearGradient(colors: [Color(hex: 0xF7F7F9), Color(hex: 0xC9CAD2), Color(hex: 0xF2F2F5)], startPoint: .topLeading, endPoint: .bottomTrailing)
         let fade = LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: C.bg.opacity(0.92), location: 0.3), .init(color: C.bg, location: 1)], startPoint: .top, endPoint: .bottom)
         return VStack(spacing: 0) {
-            Text(T.t("Đổi (CR) (T.num(p.credits)) credit", "Use (CR) (T.num(p.credits)) credits")).font(.bv(18, .heavy)).foregroundColor(Color(hex: 0x111111))
+            Text(T.t("Đổi \(CR) \(T.num(p.credits)) credit", "Use \(CR) \(T.num(p.credits)) credits")).font(.bv(18, .heavy)).foregroundColor(Color(hex: 0x111111))
                 .frame(maxWidth: .infinity).frame(height: 56)
                 .background(silver).clipShape(Capsule())
                 .onTap { buy(p) }

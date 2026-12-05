@@ -783,11 +783,11 @@ private struct LockOverlay: View {
     var body: some View {
         let bonus = T.num(app.site?.signupBonus ?? 0)
         let n = p.adsRemaining > 0 ? p.adsRemaining : p.adsPerUnlock
-        let adLabel = n > 1 ? T.t("▶ Xem \(n) quảng cáo để mở", "▶ Watch \(n) ads to unlock") : T.t("▶ Xem quảng cáo để mở", "▶ Watch an ad to unlock")
+        let adLabel = n > 1 ? T.t("▶︎ Xem \(n) quảng cáo để mở", "▶︎ Watch \(n) ads to unlock") : T.t("▶︎ Xem quảng cáo để mở", "▶︎ Watch an ad to unlock")
         ZStack(alignment: .topLeading) {
             if let s = series { Cover(series: s, wide: s.wide) }
             Color(hex: 0x08080C, alpha: 0.85)
-            ScrollView {
+            GeometryReader { g in ScrollView {
                 VStack(spacing: compact ? 7 : 10) {
                     Text("🔒").font(.system(size: compact ? 28 : 40))
                     Text(T.t("Tập \(p.number) đang khoá", "EP. \(p.number) is locked")).font(.bv(19, .bold)).foregroundColor(.white)
@@ -824,8 +824,9 @@ private struct LockOverlay: View {
                     }
                 }
                 .padding(.horizontal, 20).padding(.vertical, compact ? 14 : 56)
-                .frame(maxWidth: .infinity)
-            }
+                .frame(width: g.size.width)
+                .frame(minHeight: g.size.height)
+            } }
             BackCircle().padding(.top, compact ? 0 : topInset).padding(compact ? 8 : 12)
         }
     }
