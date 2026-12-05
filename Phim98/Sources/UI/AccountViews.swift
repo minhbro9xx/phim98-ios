@@ -76,7 +76,11 @@ struct VipView: View {
         let silver = LinearGradient(colors: [Color(hex: 0xF7F7F9), Color(hex: 0xC9CAD2), Color(hex: 0xF2F2F5)], startPoint: .topLeading, endPoint: .bottomTrailing)
         let fade = LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: C.bg.opacity(0.92), location: 0.3), .init(color: C.bg, location: 1)], startPoint: .top, endPoint: .bottom)
         return VStack(spacing: 0) {
-            Text(T.t("Đổi \(CR) \(T.num(p.credits)) credit", "Use \(CR) \(T.num(p.credits)) credits")).font(.bv(18, .heavy)).foregroundColor(Color(hex: 0x111111))
+            HStack(spacing: 6) {
+                Text(T.t("Đổi", "Use")).font(.bv(18, .heavy)).foregroundColor(Color(hex: 0x111111))
+                Coin(size: 22)
+                Text(T.t("\(T.num(p.credits)) credit", "\(T.num(p.credits)) credits")).font(.bv(18, .heavy)).foregroundColor(Color(hex: 0x111111))
+            }
                 .frame(maxWidth: .infinity).frame(height: 56)
                 .background(silver).clipShape(Capsule())
                 .onTap { buy(p) }
@@ -138,7 +142,8 @@ private struct PlanCard: View {
                 Text((T.en || p.name.trimmingCharacters(in: .whitespaces).isEmpty ? unitName(p) : p.name).uppercased())
                     .font(.bv(12.5, .bold)).kerning(2.2).foregroundColor(Color(hex: 0xC9C7D6))
                 HStack(alignment: .lastTextBaseline, spacing: 4) {
-                    Text("\(CR) \(T.num(p.credits))").font(.bv(on ? 30 : 26, .heavy)).foregroundColor(C.text)
+                    Coin(size: on ? 28 : 24).alignmentGuide(.lastTextBaseline) { d in d[.bottom] - 3 }.padding(.trailing, 2)
+                    Text(T.num(p.credits)).font(.bv(on ? 30 : 26, .heavy)).foregroundColor(C.text)
                     Text(" /" + (p.count > 1 ? "\(p.count) " : "") + unitWord(p.unit)).font(.bv(14)).foregroundColor(C.muted)
                 }.padding(.vertical, 4)
                 Text("≈ \(T.vnd(p.vnd)) · \(note)").font(.bv(13)).foregroundColor(C.muted)
@@ -274,8 +279,8 @@ struct RewardsView: View {
                 Coin(size: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(T.t("Đổi credit lấy tập phim", "Spend credits on episodes")).font(.bv(16, .bold)).foregroundColor(C.text)
-                    Text(T.t("Mỗi tập khoá chỉ từ \(CR) \(app.site?.defaultEpPrice ?? 10) credit · bấm “Mở khoá” ngay trong trang xem",
-                             "Locked episodes from \(CR) \(app.site?.defaultEpPrice ?? 10) credits · tap “Unlock” on the watch page")).font(.bv(13.5)).foregroundColor(C.muted)
+                    Text(T.t("Mỗi tập khoá chỉ từ \(app.site?.defaultEpPrice ?? 10) credit · bấm “Mở khoá” ngay trong trang xem",
+                             "Locked episodes from \(app.site?.defaultEpPrice ?? 10) credits · tap “Unlock” on the watch page")).font(.bv(13.5)).foregroundColor(C.muted)
                 }.padding(.horizontal, 14).frame(maxWidth: .infinity, alignment: .leading)
                 WBtn(T.t("Xem phim", "Browse"), kind: .primary, size: .sm) { Router.shared.go(movies) }
             }
@@ -782,7 +787,10 @@ struct LedgerView: View {
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(T.t("Số dư credit", "Credit balance")).font(.bv(15)).foregroundColor(C.muted)
-                        Text("\(CR) \(T.num(app.credits))").font(.bv(26, .heavy)).foregroundColor(C.text)
+                        HStack(spacing: 7) {
+                            Coin(size: 24)
+                            Text(T.num(app.credits)).font(.bv(26, .heavy)).foregroundColor(C.text)
+                        }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     WBtn(T.t("✦ Nhận credit miễn phí", "✦ Earn free credits")) { Router.shared.go(.rewards) }.fixedSize()
                 }

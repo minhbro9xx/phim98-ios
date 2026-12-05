@@ -928,7 +928,7 @@ private struct LockOverlay: View {
                 HStack {
                     Spacer()
                     HStack(spacing: 5) {
-                        Text("●").font(.system(size: 11)).foregroundColor(Color(hex: 0xFFC23D))
+                        Coin(size: 16)
                         Text(T.num(p.credits)).font(.bv(13, .bold)).foregroundColor(.white)
                         Text("+").font(.bv(14, .bold)).foregroundColor(Color(hex: 0x111111)).frame(width: 19, height: 19).background(Color.white).clipShape(Circle())
                     }
