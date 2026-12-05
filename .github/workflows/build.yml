@@ -59,7 +59,7 @@ jobs:
           mkdir -p shots
           shot() {
             xcrun simctl terminate "$UDID" top.au98.phim 2>/dev/null || true
-            xcrun simctl launch "$UDID" top.au98.phim -shot "$2" -lang vi >/dev/null
+            xcrun simctl launch "$UDID" top.au98.phim -shot "$2" -lang vi -user "${4:-none}" >/dev/null
             sleep ${3:-7}
             xcrun simctl io "$UDID" screenshot "shots/$1.png" || true
           }
@@ -72,6 +72,9 @@ jobs:
           shot 19-player-doc "player:$SV:$EV" 10
           [ -n "$EVL" ] && shot 20-player-khoa "player:$SV:$EVL" 8
           [ -n "$EW" ] && shot 21-player-ngang "player:$SW:$EW" 10
+          # Da dang nhap: tai khoan gia chi tren may ao (-user), khong tao tai khoan tren may chu.
+          shot 31-vip-u vip 7 vip; shot 32-me-u me 7 vip; shot 33-me-free-u me 7 free; shot 34-rewards-u rewards 7 free
+          shot 35-account-u account 7 vip; shot 36-ledger-u ledger 7 free; shot 37-vip-free-u vip 7 free
           ls -la shots; zip -qr shots.zip shots
 
       - name: Tom tat loi

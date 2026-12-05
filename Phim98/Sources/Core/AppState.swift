@@ -36,6 +36,7 @@ final class AppState: ObservableObject {
             Prefs.token = s.me?.token; Prefs.guest = true
         }
         if let t = s.me?.token, Prefs.guest { Prefs.token = t }
+        if let m = ShotMode.mockUser { user = m; credits = m.credits }
     }
 
     func signedIn(_ r: AuthResult) {
@@ -122,9 +123,17 @@ enum ShotMode {
         guard let i = a.firstIndex(of: "-shot"), i + 1 < a.count else { return nil }
         return a[i + 1]
     }
+    /// Tai khoan gia chi de chup man hinh da dang nhap (-user vip|free); khong goi may chu.
+    static var mockUser: User?
     @MainActor static func apply() {
         guard let s = arg else { return }
         let a = ProcessInfo.processInfo.arguments
+        if let i = a.firstIndex(of: "-user"), i + 1 < a.count, a[i + 1] == "vip" || a[i + 1] == "free" {
+            let vip = a[i + 1] == "vip"
+            let json = "{\"id\":123,\"email\":\"demo@phim98.test\",\"name\":\"Demo\",\"role\":\"user\",\"credits\":150,\"vip_until\":\(vip ? 1798761600000 : 0),\"vip\":\(vip)}"
+            mockUser = try? Api.decoder.decode(User.self, from: Data(json.utf8))
+            AppState.shared.user = mockUser; AppState.shared.credits = 150
+        }
         if let i = a.firstIndex(of: "-lang"), i + 1 < a.count { Prefs.lang = a[i + 1] } else { Prefs.lang = "vi" }
         Prefs.muted = true
         let r = Router.shared, ui = UIState.shared
@@ -149,6 +158,7 @@ enum ShotMode {
         case "settings": r.toTab(3); ui.modal = "settings"
         case "help": r.toTab(3); ui.modal = "help"
         case "lang": r.toTab(3); ui.modal = "lang"
+        case "account": r.toTab(3); ui.modal = "account"
         default: break
         }
     }
