@@ -55,13 +55,14 @@ final class PlayerModel: ObservableObject {
     @Published var yt = false
     @Published var ytError: Int?
     private(set) lazy var web: WKWebView = makeWeb()
-    private var timeObs: Any?
-    private var endObs: NSObjectProtocol?
+    private var timeObs: Any? { didSet { box.player = player; box.token = timeObs } }
+    private var endObs: NSObjectProtocol? { didSet { box.end = endObs } }
     private var statusObs: NSKeyValueObservation?
 
     init() {
         player.isMuted = muted
         timeObs = addTimeObs(player)
+        box.player = player; box.token = timeObs   // didSet khong chay trong init
     }
 
     private func addTimeObs(_ p: AVPlayer) -> Any {
@@ -70,9 +71,13 @@ final class PlayerModel: ObservableObject {
         }
     }
 
+    /// Giu player + bo dem thoi gian de deinit (khong thuoc main actor) go ra duoc.
+    private final class ObsBox: @unchecked Sendable { var player: AVPlayer?; var token: Any?; var end: NSObjectProtocol? }
+    private nonisolated let box = ObsBox()
+
     deinit {
-        if let o = timeObs { player.removeTimeObserver(o) }
-        if let e = endObs { NotificationCenter.default.removeObserver(e) }
+        if let p = box.player, let o = box.token { p.removeTimeObserver(o) }
+        if let e = box.end { NotificationCenter.default.removeObserver(e) }
     }
 
     private func tick(_ t: CMTime) {
