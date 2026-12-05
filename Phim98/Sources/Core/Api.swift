@@ -28,6 +28,13 @@ enum Prefs {
         get { d.object(forKey: "notifyNew") as? Bool ?? true }
         set { d.set(newValue, forKey: "notifyNew") }
     }
+    /// Phim da bam tim (chi luu tren may, nhu web).
+    static func liked(_ id: Int) -> Bool { (d.array(forKey: "likes") as? [Int] ?? []).contains(id) }
+    static func setLiked(_ id: Int, _ on: Bool) {
+        var a = (d.array(forKey: "likes") as? [Int] ?? []).filter { $0 != id }
+        if on { a.append(id) }
+        d.set(Array(a.suffix(500)), forKey: "likes")
+    }
     /// So tap cua tung phim yeu thich o lan kiem tra truoc.
     static var epCounts: [String: Int] {
         get { d.dictionary(forKey: "epCounts") as? [String: Int] ?? [:] }

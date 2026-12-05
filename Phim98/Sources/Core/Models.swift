@@ -51,6 +51,9 @@ struct Series: Decodable, Hashable, Identifiable {
     var epNumber: Int?
     var position: Double?
     var duration: Double?
+    /// Thoi diem tap moi nhat (ms) — nhan "TAP MOI" neu trong 3 ngay.
+    var lastEpAt: Double?
+    var fresh: Bool { if let t = lastEpAt { return Date().timeIntervalSince1970 * 1000 - t < 3 * 86_400_000 }; return false }
 
     init(id: Int, title: String, cover: String? = nil, orientation: String? = nil) {
         self.id = id; self.title = title; self.cover = cover; self.orientation = orientation

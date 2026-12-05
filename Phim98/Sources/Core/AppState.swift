@@ -87,6 +87,10 @@ final class UIState: ObservableObject {
     /// lang | settings | help | account
     @Published var modal: String?
     @Published var searchText = ""
+    /// Ten phim xoay vong trong o tim kiem.
+    @Published var searchHints: [String] = []
+    /// Thanh dau an khi cuon xuong o trang chu.
+    @Published var headerHidden = false
     /// Trinh phat phim ngang dang toan man hinh (an thanh tab).
     @Published var fullscreen = false
 

@@ -235,29 +235,31 @@ struct RankingView: View {
     }
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Button { Router.shared.back() } label: { Ico(Ic.back, 20).frame(width: 30, height: 46, alignment: .leading).contentShape(Rectangle()) }.buttonStyle(.plain)
-                HStack(spacing: 0) {
-                    ForEach([false, true], id: \.self) { k in
-                        let on = k == newest
-                        HStack(spacing: 6) {
-                            Ico(k ? Ic.spark : Ic.fire, 15, on ? (k ? Color(hex: 0x8FC2FF) : C.accent2) : C.muted)
-                            Text(k ? T.t("Mới lên sóng", "New releases") : T.t("Xếp hạng", "Top chart")).font(.bv(14, .semibold)).foregroundColor(on ? C.text : C.muted)
-                        }
-                        .frame(maxWidth: .infinity).frame(height: 38)
-                        .background(on ? C.surface2 : Color.clear).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .onTap { if !on { Router.shared.replace(.ranking(newest: k)) } }
-                    }
+            // Kieu app mau: nut quay lai + tieu de giua; moi dong = anh bia + ten dam + the loai.
+            ZStack {
+                Text(newest ? T.t("Mới lên sóng", "New") : T.t("Xếp hạng", "Ranking")).font(.bv(18, .bold)).foregroundColor(C.text)
+                HStack {
+                    Button { Router.shared.back() } label: { Ico(Ic.back, 22).frame(width: 40, height: 40).contentShape(Rectangle()) }.buttonStyle(.plain)
+                    Spacer()
                 }
-                .padding(4).background(C.surface).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(C.line, lineWidth: 1))
             }
-            .padding(16)
+            .frame(height: 52).padding(.horizontal, 8)
             LoadBox(l: l, skeleton: { SkelList() }) { d in
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         if d.items.isEmpty { EmptyState(text: T.t("Chưa có phim nào.", "No titles yet.")) }
-                        ForEach(Array(d.items.enumerated()), id: \.element.id) { i, s in HRow(s: s, rank: newest ? nil : i + 1) }
+                        ForEach(d.items) { s in
+                            HStack(spacing: 14) {
+                                Frame(ratio: 3 / 4, radius: 9) { Cover(series: s) }.frame(width: 66)
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(s.title).font(.bv(15.5, .bold)).foregroundColor(C.text).lineLimit(2)
+                                    let g = s.genreList.prefix(2).joined(separator: ", ")
+                                    Text(g.isEmpty ? T.eps(s.epCount) : g).font(.bv(13)).foregroundColor(C.muted)
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.vertical, 8)
+                            .onTap { Router.shared.go(.series(s.id)) }
+                        }
                     }.padding(.horizontal, 16).padding(.bottom, 24)
                 }
                 .refreshable { await l.load() }

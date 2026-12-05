@@ -246,7 +246,10 @@ struct PlayerView: View {
         } else {
             VStack(spacing: 0) {
                 playerBox(w: g.size.width, h: g.size.width * 9 / 16).frame(height: g.size.width * 9 / 16)
-                WideBelow(series: series, title: title, episodes: episodes, cur: cur, fav: fav, tab: $tab, onFav: toggleFav, onShare: share, onEp: { cur = $0.id })
+                WideBelow(series: series, title: title, episodes: episodes, cur: cur, fav: fav, tab: $tab, onFav: toggleFav, onShare: share, onEp: { cur = $0.id },
+                          canDownload: play != nil && !offline, dlDone: play.map { dl.isDone($0.id) } ?? false,
+                          dlBusy: play.map { dl.active[$0.id] != nil } ?? false,
+                          vipOnly: app.site?.downloadVipOnly == true && app.user?.vip != true, onDownload: download)
             }
             .background(C.bg)
         }
@@ -672,23 +675,36 @@ private struct WideBelow: View {
     let onFav: () -> Void
     let onShare: () -> Void
     let onEp: (Episode) -> Void
+    var canDownload = false
+    var dlDone = false
+    var dlBusy = false
+    var vipOnly = false
+    var onDownload: () -> Void = {}
+    @State private var liked: Bool? = nil
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(title.uppercased()).font(.bv(21, .heavy)).foregroundColor(C.text)
-                        if let s = series {
-                            Text(([T.eps(episodes.count), T.t("\(T.views(s.views)) lượt xem", "\(T.views(s.views)) views")] + s.genreList.prefix(2)).joined(separator: " · "))
-                                .font(.bv(13)).foregroundColor(C.muted).padding(.top, 4)
+                // Kieu app mau: ten phim ben trai, 4 nut tron: tai ve, tim, luu, chia se.
+                HStack(alignment: .center, spacing: 7) {
+                    Text(title.uppercased()).font(.bv(19, .heavy)).foregroundColor(C.text).lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 4)
+                    if let s = series {
+                        let isLiked = liked ?? Prefs.liked(s.id)
+                        RoundBtn(action: { if canDownload { onDownload() } else { toast(T.t("Tập này chưa tải về được.", "This episode can't be downloaded.")) } }) {
+                            Group {
+                                if dlDone { Ico(Ic.check, 19, C.ok) }
+                                else if dlBusy { ProgressView().tint(C.text).scaleEffect(0.8) }
+                                else { Ico(Ic.down, 19) }
+                            }.opacity(vipOnly || !canDownload ? 0.5 : 1)
                         }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    if series != nil {
+                        RoundBtn(action: { liked = !isLiked; Prefs.setLiked(s.id, !isLiked) }) {
+                            Ico(isLiked ? Ic.heart : Ic.heartO, 19, isLiked ? C.accent : C.text)
+                        }
                         RoundBtn(action: onFav) { Ico(fav ? Ic.bookmarkFill : Ic.bookmark, 19, fav ? C.accent : C.text) }
-                        RoundBtn(action: onShare) { Ico(Ic.link, 19) }.padding(.leading, 8)
+                        RoundBtn(action: onShare) { Ico(Ic.link, 19) }
                     }
                 }
-                .padding(.horizontal, 16).padding(.top, 16)
+                .padding(.leading, 16).padding(.trailing, 12).padding(.top, 16)
                 HStack(spacing: 22) {
                     ForEach(0..<2, id: \.self) { i in
                         VStack(spacing: 0) {
@@ -724,7 +740,7 @@ private struct RoundBtn<Content: View>: View {
     let action: () -> Void
     @ViewBuilder let content: () -> Content
     var body: some View {
-        content().frame(width: 42, height: 42).background(C.surface).clipShape(Circle()).overlay(Circle().stroke(C.line, lineWidth: 1)).onTap(action)
+        content().frame(width: 40, height: 40).background(C.surface2).clipShape(Circle()).onTap(action)
     }
 }
 
@@ -741,10 +757,12 @@ private struct WideEpRow: View {
                     if let u = e.thumbURL ?? s?.thumbURL(360) ?? s?.coverURL(360) {
                         AsyncImage(url: u) { ph in if case .success(let i) = ph { i.resizable().scaledToFill() } else { Color.clear } }
                     }
+                    // Kieu app mau: o khoa trang giua anh, vach nhay o tap dang xem, thoi luong "08:02".
+                    if current { EqBars().scaleEffect(1.6) }
+                    else if e.access == nil { Ico(Ic.lock, 24, .white).shadow(color: .black.opacity(0.7), radius: 3) }
                     VStack {
-                        HStack { Spacer(); if e.access == nil { Ico(Ic.lock, 12, C.gold).frame(width: 22, height: 22).background(Color(hex: 0, alpha: 0.6)).clipShape(Circle()) } }
                         Spacer()
-                        HStack { Spacer(); if let d = e.duration, d > 0 { Badge(text: T.time(d)) } }
+                        HStack { Spacer(); if let d = e.duration, d > 0 { let t = T.time(d); Badge(text: t.count == 4 ? "0" + t : t) } }
                     }.padding(6)
                 }
                 .frame(width: g.size.width * 0.42, height: g.size.width * 0.42 * 9 / 16)
@@ -753,7 +771,6 @@ private struct WideEpRow: View {
                     HStack(spacing: 6) {
                         Text(T.ep(e.number) + ((e.title ?? "").trimmingCharacters(in: .whitespaces).isEmpty ? "" : " · \(e.title!)"))
                             .font(.bv(14.5, .semibold)).foregroundColor(current ? Color(hex: 0xFF7A93) : C.text).lineLimit(2)
-                        if current { EqBars() }
                     }
                     if let d = e.description, !d.trimmingCharacters(in: .whitespaces).isEmpty {
                         Text(d).font(.bv(13)).foregroundColor(Color(hex: 0xB9B7C6)).lineLimit(2).padding(.top, 3)
@@ -860,51 +877,88 @@ private struct LockOverlay: View {
     var body: some View {
         let bonus = T.num(app.site?.signupBonus ?? 0)
         let n = p.adsRemaining > 0 ? p.adsRemaining : p.adsPerUnlock
-        let adLabel = n > 1 ? T.t("▶︎ Xem \(n) quảng cáo để mở", "▶︎ Watch \(n) ads to unlock") : T.t("▶︎ Xem quảng cáo để mở", "▶︎ Watch an ad to unlock")
+        let adLabel = n > 1 ? T.t("Xem \(n) quảng cáo để mở", "Watch \(n) ads to unlock") : T.t("Xem quảng cáo để mở tập này", "Watch an ad to unlock")
+        let msg = T.t("Tập \(p.number) là nội dung trả phí.\nVui lòng mở khoá trước.", "This episode is premium content.\nPlease unlock first.")
+        let fs: CGFloat = compact ? 13.5 : 16
+        let note = Color.white.opacity(0.6)
+        // Kieu app mau: vi credit goc phai, 2 dong thong bao, nut do "Xem quang cao", nut bac "Mo khoa tat ca tap".
         ZStack(alignment: .topLeading) {
             if let s = series { Cover(series: s, wide: s.wide) }
-            Color(hex: 0x08080C, alpha: 0.85)
+            Color(hex: 0x08080C, alpha: 0.88)
             GeometryReader { g in ScrollView {
-                VStack(spacing: compact ? 7 : 10) {
-                    Text("🔒").font(.system(size: compact ? 28 : 40))
-                    Text(T.t("Tập \(p.number) đang khoá", "EP. \(p.number) is locked")).font(.bv(19, .bold)).foregroundColor(.white)
+                VStack(spacing: compact ? 6 : 11) {
                     if p.needLogin {
                         let canAd = p.guestAd && p.adsLeft > 0 && (p.unlocksLeft == nil || p.unlocksLeft! > 0)
                         if canAd {
-                            Text(T.t("Không cần đăng nhập: xem quảng cáo là mở được ngay", "No sign-in needed: watch an ad to unlock now")
-                                 + (p.unlocksLeft.map { T.t(" (còn \($0) tập hôm nay)", " (\($0) left today)") } ?? "") + ".")
-                                .font(.bv(15)).foregroundColor(C.muted).multilineTextAlignment(.center)
-                            WBtn(adLabel, kind: .primary, enabled: !busy, action: onAd).frame(width: 240)
+                            Text(msg).font(.bv(fs, .semibold)).foregroundColor(.white).multilineTextAlignment(.center).lineSpacing(3)
+                            LockPill(text: adLabel, kind: 0, compact: compact, enabled: !busy, action: onAd)
+                            Text(T.t("Không cần đăng nhập", "No sign-in needed") + (p.unlocksLeft.map { T.t(" · còn \($0) tập hôm nay", " · \($0) left today") } ?? ""))
+                                .font(.bv(11.5)).foregroundColor(note)
                             if p.guestCredit && p.credits >= p.price {
-                                WBtn(T.t("Mở khoá — \(T.num(p.price)) credit (có \(T.num(p.credits)))", "Unlock — \(T.num(p.price)) credits (have \(T.num(p.credits)))"),
-                                     full: true, enabled: !busy, action: onCredit).frame(width: 240)
+                                LockPill(text: T.t("Mở khoá bằng \(T.num(p.price)) credit (có \(T.num(p.credits)))", "Unlock for \(T.num(p.price)) credits (have \(T.num(p.credits)))"),
+                                         kind: 2, compact: compact, enabled: !busy, action: onCredit)
                             }
-                            Text(T.t("hoặc đăng nhập để dùng credit / VIP", "or sign in to use credits / VIP")).font(.bv(12.5)).foregroundColor(C.muted)
-                            HStack(spacing: 8) {
-                                WBtn(T.t("Đăng nhập", "Sign in"), size: .sm) { UIState.shared.loginSheet = true }
-                                WBtn(T.t("Đăng ký — tặng \(bonus) credit", "Sign up — get \(bonus) credits"), size: .sm) { Router.shared.go(.login(register: true)) }
-                            }
+                            LockPill(text: T.t("Đăng nhập để mở khoá tất cả tập", "Sign in to unlock all episodes"), kind: 1, compact: compact) { UIState.shared.loginSheet = true }
                         } else {
-                            let pre = p.guestAd && p.unlocksLeft == 0 ? T.t("Hôm nay bạn đã mở hết số tập dành cho khách. ", "You've used today's guest unlocks. ")
-                                : (p.guestAd && p.adsLeft <= 0 ? T.t("Bạn đã xem hết lượt quảng cáo hôm nay. ", "You've used all of today's ads. ") : "")
-                            Text(pre + T.t("Đăng nhập để mở khoá và xem tiếp.", "Sign in to unlock and keep watching.")).font(.bv(15)).foregroundColor(C.muted).multilineTextAlignment(.center)
-                            WBtn(T.t("Đăng nhập", "Sign in"), kind: .primary, full: true) { UIState.shared.loginSheet = true }.frame(width: 240)
-                            WBtn(T.t("Đăng ký — tặng \(bonus) credit", "Sign up — get \(bonus) credits"), full: true) { Router.shared.go(.login(register: true)) }.frame(width: 240)
+                            let pre = p.guestAd && p.unlocksLeft == 0 ? T.t("Hôm nay bạn đã mở hết số tập dành cho khách.", "You've used today's guest unlocks.")
+                                : (p.guestAd && p.adsLeft <= 0 ? T.t("Bạn đã xem hết lượt quảng cáo hôm nay.", "You've used all of today's ads.")
+                                   : T.t("Tập \(p.number) là nội dung trả phí.", "This episode is premium content."))
+                            Text(pre + "\n" + T.t("Đăng nhập để mở khoá và xem tiếp.", "Sign in to unlock and keep watching."))
+                                .font(.bv(fs, .semibold)).foregroundColor(.white).multilineTextAlignment(.center).lineSpacing(3)
+                            LockPill(text: T.t("Đăng nhập", "Sign in"), kind: 0, compact: compact) { UIState.shared.loginSheet = true }
+                            LockPill(text: T.t("Đăng ký — tặng \(bonus) credit", "Sign up — get \(bonus) credits"), kind: 1, compact: compact) { Router.shared.go(.login(register: true)) }
                         }
                     } else {
-                        Text(T.t("Bạn đang có \(T.num(p.credits)) credit", "You have \(T.num(p.credits)) credits")).font(.bv(15)).foregroundColor(C.muted)
-                        WBtn(T.t("Mở khoá — \(T.num(p.price)) credit", "Unlock — \(T.num(p.price)) credits"), kind: .primary, full: true, enabled: !busy, action: onCredit).frame(width: 240)
+                        Text(msg).font(.bv(fs, .semibold)).foregroundColor(.white).multilineTextAlignment(.center).lineSpacing(3)
                         if p.unlockByAd && p.adsLeft > 0 {
-                            WBtn(adLabel + T.t(" (còn \(p.adsLeft) lượt)", " (\(p.adsLeft) left)"), full: true, enabled: !busy, action: onAd).frame(width: 240)
+                            LockPill(text: adLabel, kind: 0, compact: compact, enabled: !busy, action: onAd)
+                            Text(T.t("Còn \(p.adsLeft) lượt quảng cáo hôm nay", "\(p.adsLeft) ads left today")).font(.bv(11.5)).foregroundColor(note)
                         }
-                        WBtn(T.t("Đổi credit lấy VIP", "Use credits for VIP"), kind: .gold, full: true) { Router.shared.toTab(1) }.frame(width: 240)
+                        LockPill(text: T.t("Mở khoá bằng \(T.num(p.price)) credit", "Unlock for \(T.num(p.price)) credits"), kind: 2, compact: compact, enabled: !busy, action: onCredit)
+                        LockPill(text: T.t("Mở khoá tất cả tập", "Unlock all episodes"), kind: 1, compact: compact) { Router.shared.toTab(1) }
                     }
                 }
-                .padding(.horizontal, 20).padding(.vertical, compact ? 14 : 56)
+                .padding(.horizontal, 18).padding(.vertical, compact ? 10 : 56).padding(.top, compact ? 24 : 0)
                 .frame(width: g.size.width)
                 .frame(minHeight: g.size.height)
             }.scrollDisabled(!compact) }
-            BackCircle().padding(.top, compact ? 0 : topInset).padding(compact ? 8 : 12)
+            BackCircle().padding(.top, compact ? 0 : topInset).padding(compact ? 6 : 12)
+            // Vi credit: so credit + nut "+" (mo trang Nhan thuong)
+            if !p.needLogin {
+                HStack {
+                    Spacer()
+                    HStack(spacing: 5) {
+                        Text("●").font(.system(size: 11)).foregroundColor(Color(hex: 0xFFC23D))
+                        Text(T.num(p.credits)).font(.bv(13, .bold)).foregroundColor(.white)
+                        Text("+").font(.bv(14, .bold)).foregroundColor(Color(hex: 0x111111)).frame(width: 19, height: 19).background(Color.white).clipShape(Circle())
+                    }
+                    .padding(.leading, 10).padding(.trailing, 5).padding(.vertical, 4)
+                    .background(Color.white.opacity(0.12)).clipShape(Capsule())
+                    .onTap { Router.shared.go(.rewards) }
+                }
+                .padding(.top, compact ? 0 : topInset).padding(compact ? 10 : 14)
+            }
         }
+    }
+}
+
+/// Nut vien tron cua khung khoa tap: 0 = do, 1 = bac, 2 = mo.
+private struct LockPill: View {
+    let text: String
+    let kind: Int
+    var compact = false
+    var enabled = true
+    let action: () -> Void
+    var body: some View {
+        let bg: AnyShapeStyle = kind == 0 ? AnyShapeStyle(LinearGradient(colors: [Color(hex: 0xFF4A5C), Color(hex: 0xE81F3A)], startPoint: .leading, endPoint: .trailing))
+            : kind == 1 ? AnyShapeStyle(LinearGradient(colors: [Color(hex: 0xF1F1F4), Color(hex: 0xC9C9D1)], startPoint: .leading, endPoint: .trailing))
+            : AnyShapeStyle(Color.white.opacity(0.12))
+        Text(text).font(.bv(compact ? 13.5 : 15, kind == 2 ? .semibold : .bold)).foregroundColor(kind == 1 ? Color(hex: 0x1A1A1F) : .white)
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .padding(.horizontal, 14).padding(.vertical, kind == 2 ? (compact ? 6 : 9) : (compact ? 8 : 12))
+            .frame(width: min(320, UIScreen.main.bounds.width * (compact ? 0.78 : 0.84)))
+            .background(bg).clipShape(Capsule())
+            .opacity(enabled ? 1 : 0.6)
+            .onTap { if enabled { action() } }
     }
 }

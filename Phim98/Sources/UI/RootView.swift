@@ -21,7 +21,9 @@ struct RootView: View {
         ZStack {
             C.bg.ignoresSafeArea()
             VStack(spacing: 0) {
-                if !isPlayer { TopHeader(onRewards: router.top == .rewards) }
+                if !isPlayer && !(ui.headerHidden && router.top == nil && router.tab == 0) {
+                    TopHeader(onRewards: router.top == .rewards).transition(.move(edge: .top).combined(with: .opacity))
+                }
                 NavigationStack(path: $router.path) {
                     tabContent
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -88,17 +90,20 @@ struct TopHeader: View {
     @EnvironmentObject var router: Router
     @EnvironmentObject var ui: UIState
     @FocusState private var focus: Bool
+    @State private var hint = -1
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                HStack(spacing: 7) {
-                    Image("Logo").resizable().frame(width: 30, height: 30).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    Brand(size: 17)
-                }.onTap { router.toTab(0) }
+                // Kieu app mau: chi icon logo, khong chu.
+                Image("Logo").resizable().frame(width: 32, height: 32).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .onTap { router.toTab(0) }
                 HStack(spacing: 8) {
                     Ico(Ic.search, 17, C.muted)
                     ZStack(alignment: .leading) {
-                        if ui.searchText.isEmpty { Text(T.t("Tìm phim…", "Search…")).font(.bv(15)).foregroundColor(C.muted).lineLimit(1) }
+                        if ui.searchText.isEmpty {
+                            Text(hint >= 0 && hint < ui.searchHints.count ? ui.searchHints[hint] : T.t("Tìm phim…", "Search…"))
+                                .font(.bv(15)).foregroundColor(C.muted).lineLimit(1)
+                        }
                         TextField("", text: $ui.searchText).font(.bv(15)).foregroundColor(C.text).tint(C.accent)
                             .submitLabel(.search).autocorrectionDisabled().focused($focus)
                             .onSubmit {
@@ -119,6 +124,16 @@ struct TopHeader: View {
             Line()
         }
         .background(C.bg.opacity(0.96).ignoresSafeArea(edges: .top))
+        // Goi y xoay vong ten phim moi 2,5 giay.
+        .task(id: ui.searchHints) {
+            hint = -1
+            guard !ui.searchHints.isEmpty else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                if Task.isCancelled { break }
+                hint = (hint + 1) % max(ui.searchHints.count, 1)
+            }
+        }
     }
 }
 
@@ -155,15 +170,15 @@ struct TabBar: View {
             HStack(spacing: 0) {
                 ForEach(0..<items.count, id: \.self) { i in
                     let on = active == i
-                    VStack(spacing: 2) {
-                        TabIcon(paths: items[i].1, on: on)
-                        Text(items[i].0).font(.bv(11, on ? .bold : .medium)).foregroundColor(on ? C.text : C.muted).lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onTap { router.toTab(i) }
+                    // Kieu app mau: chi icon, khong chu.
+                    TabIcon(paths: items[i].1, on: on).scaleEffect(1.15)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .accessibilityLabel(items[i].0)
+                        .onTap { router.toTab(i) }
                 }
             }
-            .frame(height: 58)
+            .frame(height: 54)
         }
         .background(C.bg.opacity(0.97).ignoresSafeArea(edges: .bottom))
     }
