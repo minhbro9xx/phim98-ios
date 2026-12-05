@@ -1,7 +1,8 @@
 import SwiftUI
 import AVFoundation
 
-/// Man hinh xem phim. Phim doc = reel (vuot len/xuong doi tap); phim ngang = khung 16:9 + danh sach tap ben duoi.
+/// Man hinh xem phim — giong PlayerScreen.kt ben Android.
+/// Phim doc = reel (vuot len/xuong doi tap); phim ngang = khung 16:9 + danh sach tap ben duoi, co che do toan man hinh.
 struct PlayerView: View {
     let seriesId: Int
     let offline: Bool
@@ -10,18 +11,26 @@ struct PlayerView: View {
     @EnvironmentObject var ui: UIState
     @ObservedObject private var dl = Downloads.shared
     @StateObject private var m = PlayerModel()
+
+    @State private var reloadTick = 0
     @State private var detail: SeriesDetail?
-    @State private var info: PlayInfo?
-    @State private var lockInfo: PlayInfo?
-    @State private var loadErr: String?
+    @State private var play: PlayInfo?
+    @State private var locked: PlayInfo?
+    @State private var offItem: DlItem?
+    @State private var error: String?
+    @State private var loaded = false
+    @State private var fullscreen = false
+    @State private var controls = true
+    @State private var panel: String?          // eps | subs | speed | settings
+    @State private var brightness: CGFloat = -1
+    @State private var origBrightness: CGFloat = UIScreen.main.brightness
+    @State private var speed: Float = 1
+    @State private var subLang: String? = Prefs.autoSub ? "" : nil   // "" = track dau tien, nil = tat
+    @State private var autoNext = true
+    @State private var seeking: Double?
+    @State private var adFor: Int?
     @State private var busy = false
     @State private var fav = false
-    @State private var panel: String?        // "eps" | "speed" | "subs"
-    @State private var adFor: Int?
-    @State private var controls = true
-    @State private var fullscreen = false
-    @State private var dragY: CGFloat = 0
-    @State private var reload = 0
     @State private var tab = 0
     private let saveTimer = Timer.publish(every: 10, on: .main, in: .common).autoconnect()
 
@@ -30,237 +39,303 @@ struct PlayerView: View {
         _cur = State(initialValue: epId)
     }
 
+    // MARK: Du lieu suy ra
+
+    private var offlineEps: [DlItem] { dl.items.filter { $0.seriesId == seriesId }.sorted { $0.number < $1.number } }
     private var series: Series? { detail?.series }
-    private var episodes: [Episode] { detail?.episodes ?? [] }
-    private var wide: Bool { series?.wide ?? (dl.item(cur)?.wide ?? false) }
-    private var curEp: Episode? { episodes.first { $0.id == cur } }
-    private var title: String { series?.title ?? dl.item(cur)?.seriesTitle ?? "" }
-    private var number: Int { curEp?.number ?? info?.number ?? dl.item(cur)?.number ?? 0 }
+    private var wide: Bool { series?.wide ?? offlineEps.first { $0.epId == cur }?.wide ?? false }
+    private var episodes: [Episode] { detail?.episodes ?? offlineEps.map { Episode(id: $0.epId, number: $0.number, access: "offline") } }
+    private var epIndex: Int { episodes.firstIndex { $0.id == cur } ?? -1 }
+    private var prevEp: Episode? { epIndex > 0 ? episodes[epIndex - 1] : nil }
+    private var nextEp: Episode? { epIndex >= 0 && epIndex + 1 < episodes.count ? episodes[epIndex + 1] : nil }
+    private var number: Int { epIndex >= 0 ? episodes[epIndex].number : (play?.number ?? locked?.number ?? 0) }
+    private var title: String { series?.title ?? offlineEps.first?.seriesTitle ?? "" }
+    private var tracks: [SubTrack] {
+        if let p = play { return p.subtitles }
+        if let o = offItem { return o.subs.keys.sorted().map { k in SubTrack(lang: k, label: k, url: o.subs[k] ?? "") } }
+        return []
+    }
+    private var subOn: Bool { subLang != nil && !tracks.isEmpty }
+    private var curTrack: SubTrack? { subOn ? (tracks.first { $0.lang == subLang } ?? tracks.first) : nil }
+    private var subName: String { curTrack.map { $0.label.isEmpty ? $0.lang : $0.label } ?? T.t("Tắt", "Off") }
+    private var playable: Bool { (play != nil && play?.youtube != true) || offItem != nil }
+
+    // MARK: Giao dien
 
     var body: some View {
-        Group {
-            if wide { wideLayout } else { reelLayout }
+        GeometryReader { g in
+            let land = g.size.width > g.size.height
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if !wide { reel(g) } else { wideLayout(g) }
+                if let which = panel { panelView(which, land: land, maxH: g.size.height) }
+            }
         }
-        .background(Color.black.ignoresSafeArea())
-        .statusBarHidden(fullscreen || !wide)
-        .task { await loadDetail() }
-        .task(id: "\(cur)-\(reload)-\(app.version)") { await loadEpisode() }
-        .onChange(of: m.ended) { e in if e { next() } }
-        .onDisappear { saveHistory(); m.stop(); if fullscreen { setFullscreen(false) } }
+        .statusBarHidden(fullscreen && wide)
+        .persistentSystemOverlays(fullscreen && wide ? .hidden : .automatic)
+        .task(id: "\(reloadTick)-\(app.version)") { await loadDetail() }
+        .task(id: "\(cur)-\(reloadTick)") { await loadEpisode() }
+        .onChange(of: m.ended) { e in
+            guard e else { return }
+            saveHistory()
+            if let n = nextEp, autoNext { cur = n.id }
+        }
+        .onChange(of: m.muted) { Prefs.muted = $0 }
+        .onChange(of: speed) { m.setRate($0) }
+        .onChange(of: subLang) { _ in applySubs() }
+        .onChange(of: brightness) { b in if b >= 0 { UIScreen.main.brightness = min(1, max(0.02, b)) } }
         .onReceive(saveTimer) { _ in if m.playing { saveHistory() } }
-        .sheet(isPresented: Binding(get: { panel != nil }, set: { if !$0 { panel = nil } })) {
-            PlayerPanel(kind: panel ?? "", episodes: episodes, cur: cur, m: m) { e in panel = nil; go(e.id) }
-                .presentationDetents([.medium, .large])
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
+            origBrightness = UIScreen.main.brightness
+        }
+        .onDisappear {
+            saveHistory(); m.stop()
+            UIApplication.shared.isIdleTimerDisabled = false
+            if brightness >= 0 { UIScreen.main.brightness = origBrightness }
+            if fullscreen { setFullscreen(false) }
+            ui.fullscreen = false
+        }
+        .task(id: "\(controls)-\(m.playing)-\(panel ?? "")-\(seeking == nil)") {
+            // Phim ngang: tu an thanh dieu khien sau 3,5 giay khi dang phat.
+            guard wide, controls, m.playing, panel == nil, seeking == nil else { return }
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.2)) { controls = false } }
         }
         .fullScreenCover(item: Binding(get: { adFor.map { AdTarget(id: $0) } }, set: { adFor = $0?.id })) { t in
-            AdView(purpose: "unlock", episodeId: t.id) { r in adFor = nil; if r != nil { reload += 1 } }
+            AdView(purpose: "unlock", episodeId: t.id) { r in adFor = nil; if r != nil { reloadTick += 1 } }
+                .environmentObject(app)
         }
     }
 
-    // MARK: Phim doc (reel)
-
-    private var reelLayout: some View {
-        GeometryReader { g in
-            ZStack {
-                Color.black
-                videoArea(fill: true)
-                    .offset(y: dragY)
-                    .gesture(DragGesture(minimumDistance: 20)
-                        .onChanged { v in if abs(v.translation.height) > abs(v.translation.width) { dragY = v.translation.height * 0.5 } }
-                        .onEnded { v in
-                            let h = v.translation.height
-                            withAnimation(.easeOut(duration: 0.2)) { dragY = 0 }
-                            if h < -90 { next() } else if h > 90 { prev() }
-                        })
-                if lockInfo == nil && info?.youtube != true {
-                    // Lop phu: ten phim, phu de, nut ben phai, thanh tua
-                    VStack {
-                        HStack { BackCircle(); Spacer() }.padding(.horizontal, 12).padding(.top, 6)
-                        Spacer()
-                        if let t = m.cueText { SubText(t: t).padding(.bottom, 8) }
-                        HStack(alignment: .bottom) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(title).font(.bv(16, .bold)).foregroundColor(.white).lineLimit(1)
-                                Text(T.ep(number) + (episodes.isEmpty ? "" : " / \(episodes.count)")).font(.bv(13)).foregroundColor(.white.opacity(0.8))
-                            }
-                            Spacer()
-                            VStack(spacing: 18) {
-                                SideBtn(icon: fav ? "heart.fill" : "heart", label: T.t("Yêu thích", "Save"), tint: fav ? C.accent : .white) { toggleFav() }
-                                SideBtn(icon: "list.bullet", label: T.t("Tập", "Eps")) { panel = "eps" }
-                                SideBtn(icon: m.subOn ? "captions.bubble.fill" : "captions.bubble", label: "CC") { m.subOn.toggle() }
-                                SideBtn(icon: m.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", label: m.muted ? T.t("Bật tiếng", "Unmute") : T.t("Tắt tiếng", "Mute")) { m.setMuted(!m.muted) }
-                                if !offline, let e = curEp, let s = series {
-                                    SideBtn(icon: dl.isDone(e.id) ? "checkmark.circle.fill" : "arrow.down.circle", label: T.t("Tải", "Save")) {
-                                        if dl.isDone(e.id) { toast(T.t("Tập này đã tải về.", "Already downloaded.")) } else { dl.start(series: s, ep: e); toast(T.t("Đang tải tập \(e.number)…", "Downloading EP. \(e.number)…")) }
-                                    }
-                                }
-                            }
-                        }.padding(.horizontal, 14)
-                        SeekBar(m: m).padding(.horizontal, 14).padding(.bottom, 8)
-                    }
-                    if !m.playing && info != nil && !m.ended {
-                        Image(systemName: "play.fill").font(.system(size: 44)).foregroundColor(.white.opacity(0.85)).allowsHitTesting(false)
-                    }
-                }
-                if lockInfo == nil && info?.youtube == true { VStack { HStack { BackCircle(); Spacer() }.padding(12); Spacer() } }
-                if let p = lockInfo { LockOverlay(series: series, p: p, busy: busy, onCredit: { unlockCredit(p) }, onAd: { adFor = p.id }) }
-                if let e = loadErr { ErrorBox(text: e) { reload += 1 }.background(Color.black) }
-            }
-            .frame(width: g.size.width, height: g.size.height)
-        }
-        .ignoresSafeArea(edges: .bottom)
-    }
-
-    // MARK: Phim ngang
-
-    private var wideLayout: some View {
-        GeometryReader { g in
-            if fullscreen {
-                playerBox.frame(width: g.size.width, height: g.size.height).ignoresSafeArea()
-            } else {
-                VStack(spacing: 0) {
-                    playerBox.frame(width: g.size.width, height: g.size.width * 9 / 16)
-                    WideBelow(title: title, episodes: episodes, cur: cur, fav: fav, tab: $tab, series: series,
-                              onFav: toggleFav, onShare: share, onEp: { go($0.id) })
-                        .background(C.bg)
+    /// Phan video (YouTube hoac AVPlayer) + phu de + vong xoay khi dang tai.
+    @ViewBuilder private func video(zoom: Bool, subBottom: CGFloat, h: CGFloat) -> some View {
+        ZStack {
+            if play?.youtube == true { YoutubeView(id: play?.src ?? "").id(play?.src ?? "") }
+            else if locked == nil && error == nil {
+                VideoSurface(player: m.player, fill: zoom)
+                if let t = m.cueText, subOn {
+                    VStack { Spacer(); SubText(t: t, size: zoom ? 17 : max(13, h * 0.065)).padding(.horizontal, 16).padding(.bottom, h * subBottom) }
+                        .allowsHitTesting(false)
                 }
             }
+            if !loaded || (m.buffering && playable) { ProgressView().tint(.white).scaleEffect(1.3).allowsHitTesting(false) }
         }
-        .background(Color.black.ignoresSafeArea())
     }
 
-    private var playerBox: some View {
+    // ================= Phim doc: kieu reel =================
+    private func reel(_ g: GeometryProxy) -> some View {
+        let top = g.safeAreaInsets.top
+        return ZStack {
+            if let s = series, play == nil && offItem == nil { Cover(series: s, big: true).opacity(0.45) }
+            video(zoom: true, subBottom: 0.21, h: g.size.height + top)
+            LinearGradient(stops: [.init(color: Color(hex: 0, alpha: 0.4), location: 0), .init(color: .clear, location: 0.18),
+                                   .init(color: .clear, location: 0.6), .init(color: Color(hex: 0, alpha: 0.7), location: 1)], startPoint: .top, endPoint: .bottom)
+                .allowsHitTesting(false)
+            if playable && !m.playing && !m.buffering && loaded {
+                Ico(Ic.play, 34, .white).offset(x: 2).frame(width: 68, height: 68).background(Color(hex: 0, alpha: 0.45)).clipShape(Circle()).allowsHitTesting(false)
+            }
+            // Thong tin goc duoi trai
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.bv(17, .bold)).foregroundColor(.white).lineLimit(2)
+                Text(T.t("Tập \(number)", "EP. \(number)") + (episodes.isEmpty ? "" : " / \(episodes.count)")).font(.bv(13.5)).foregroundColor(Color.white.opacity(0.85))
+            }
+            .padding(.leading, 16).padding(.trailing, 86).padding(.bottom, 22)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            // Cot nut ben phai
+            VStack(spacing: 14) {
+                if !offline { SideBtn(label: nil, action: toggleFav) { Ico(fav ? Ic.heart : Ic.heartO, 22, fav ? C.accent : .white) } }
+                SideBtn(label: T.t("Tập", "Eps"), action: { panel = "eps" }) { Text("☰").font(.system(size: 20)).foregroundColor(.white) }
+                SideBtn(label: nil, action: { panel = "subs" }) { Text("CC").font(.bv(15, .bold)).foregroundColor(subOn ? .white : Color.white.opacity(0.55)) }
+                SideBtn(label: nil, action: { m.setMuted(!m.muted) }) { Ico(m.muted ? Ic.volOff : Ic.vol, 22, .white) }
+                if play != nil && !offline { SideBtn(label: T.t("Tải", "Save"), action: download) { DlIcon(epId: play?.id) } }
+            }
+            .padding(.trailing, 12).padding(.bottom, 26)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            // Thanh tien do
+            if playable {
+                SeekRail(pos: m.time, dur: m.duration, seeking: $seeking, thick: 3, knob: !m.playing || seeking != nil) { m.seek($0) }
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+            BackCircle().padding(.top, top).padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if let p = locked { LockOverlay(series: series, p: p, busy: busy, topInset: top, onCredit: { unlockCredit(p) }, onAd: { adFor = p.id }) }
+            if let e = error { ZStack { Color(hex: 0x08080C, alpha: 0.8); ErrorBox(msg: e) { reloadTick += 1 } } }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { if playable { m.toggle() } }
+        .gesture(DragGesture(minimumDistance: 20).onEnded { v in
+            let dy = v.translation.height
+            guard abs(dy) > abs(v.translation.width) else { return }
+            if dy < -140, let n = nextEp { cur = n.id } else if dy > 140, let p = prevEp { cur = p.id }
+        })
+        .ignoresSafeArea(edges: .top)
+    }
+
+    // ================= Phim ngang =================
+    @ViewBuilder private func wideLayout(_ g: GeometryProxy) -> some View {
+        if fullscreen {
+            playerBox(w: g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing, h: g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom)
+                .ignoresSafeArea()
+        } else {
+            VStack(spacing: 0) {
+                playerBox(w: g.size.width, h: g.size.width * 9 / 16).frame(height: g.size.width * 9 / 16)
+                WideBelow(series: series, title: title, episodes: episodes, cur: cur, fav: fav, tab: $tab, onFav: toggleFav, onShare: share, onEp: { cur = $0.id })
+            }
+            .background(C.bg)
+        }
+    }
+
+    private func playerBox(w: CGFloat, h: CGFloat) -> some View {
         ZStack {
             Color.black
-            videoArea(fill: false).onTap { withAnimation(.easeOut(duration: 0.15)) { controls.toggle() } }
-            if let t = m.cueText { VStack { Spacer(); SubText(t: t).padding(.bottom, controls ? 52 : 14) }.allowsHitTesting(false) }
-            if controls && lockInfo == nil && info?.youtube != true { wideControls }
-            if info?.youtube == true { VStack { HStack { BackCircle(action: backAction); Spacer() }.padding(8); Spacer() } }
-            if let p = lockInfo { LockOverlay(series: series, p: p, busy: busy, compact: !fullscreen, onCredit: { unlockCredit(p) }, onAd: { adFor = p.id }) }
-            if let e = loadErr { ErrorBox(text: e) { reload += 1 }.background(Color.black) }
-        }
-        .clipped()
-        .task(id: "\(controls)-\(m.playing)-\(panel ?? "")") {
-            // Tu an thanh dieu khien sau 3,5 giay khi dang phat.
-            guard controls, m.playing, panel == nil else { return }
-            try? await Task.sleep(nanoseconds: 3_500_000_000)
-            if !Task.isCancelled { withAnimation { controls = false } }
-        }
-    }
-
-    private var wideControls: some View {
-        ZStack {
-            LinearGradient(colors: [.black.opacity(0.65), .clear, .clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom).allowsHitTesting(false)
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    BackCircle(action: backAction)
-                    Text("\(title) · \(T.ep(number))").font(.bv(15, .semibold)).foregroundColor(.white).lineLimit(1)
-                    Spacer()
-                    Button { panel = "speed" } label: { Image(systemName: "gearshape.fill").foregroundColor(.white).font(.system(size: 18)) }
-                }.padding(.horizontal, 10).padding(.top, fullscreen ? 14 : 8)
-                Spacer()
-                HStack(spacing: 46) {
-                    Button { prev() } label: { Image(systemName: "backward.end.fill").font(.system(size: 22)) }
-                    Button { m.toggle() } label: { Image(systemName: m.playing ? "pause.fill" : "play.fill").font(.system(size: 38)) }
-                    Button { next() } label: { Image(systemName: "forward.end.fill").font(.system(size: 22)) }
-                }.foregroundColor(.white)
-                Spacer()
-                VStack(spacing: 2) {
-                    SeekBar(m: m)
-                    HStack(spacing: 14) {
-                        Text("\(T.time(m.time)) / \(T.time(m.duration))").font(.bv(12, .medium)).foregroundColor(.white.opacity(0.9))
-                        Spacer()
-                        Button { m.subOn.toggle() } label: { Image(systemName: m.subOn ? "captions.bubble.fill" : "captions.bubble") }
-                        Button { m.setMuted(!m.muted) } label: { Image(systemName: m.muted ? "speaker.slash.fill" : "speaker.wave.2.fill") }
-                        if fullscreen { Button { panel = "eps" } label: { Image(systemName: "list.bullet") } }
-                        Button { setFullscreen(!fullscreen) } label: { Image(systemName: fullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") }
-                    }.font(.system(size: 17)).foregroundColor(.white)
-                }.padding(.horizontal, fullscreen ? 24 : 12).padding(.bottom, fullscreen ? 16 : 8)
+            if let s = series, play == nil && offItem == nil { Cover(series: s, wide: true, big: true).opacity(0.45) }
+            video(zoom: false, subBottom: 0.06, h: h)
+            WideControls(visible: (controls || !m.playing) && playable, fullscreen: fullscreen, title: "\(title) \(T.ep(number))",
+                         playing: m.playing, pos: m.time, dur: m.duration, seeking: $seeking, muted: m.muted, subOn: subOn,
+                         hasNext: nextEp != nil, hasPrev: prevEp != nil, speed: speed, autoNext: autoNext,
+                         onBack: { if fullscreen { setFullscreen(false) } else { Router.shared.back() } },
+                         onPlay: { m.toggle(); controls = true },
+                         onPrev: { if let p = prevEp { cur = p.id } }, onNext: { if let n = nextEp { cur = n.id } },
+                         onMute: { m.setMuted(!m.muted) }, onSubs: { panel = "subs" }, onEps: { panel = "eps" }, onGear: { panel = "settings" },
+                         onSpeed: { panel = "speed" },
+                         onAuto: { autoNext.toggle(); toast(autoNext ? T.t("Tự chuyển tập: bật", "Autoplay: on") : T.t("Tự chuyển tập: tắt", "Autoplay: off")) },
+                         onFs: { setFullscreen(!fullscreen) },
+                         onSeekDone: { m.seek($0) }, onTouch: { controls = true })
+            if !playable && loaded {
+                BackCircle { if fullscreen { setFullscreen(false) } else { Router.shared.back() } }
+                    .padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
+            if fullscreen && controls && playable {
+                BrightnessBar(value: Binding(get: { brightness < 0 ? UIScreen.main.brightness : brightness }, set: { brightness = $0; controls = true }))
+                    .frame(width: 40, height: min(200, h * 0.5))
+                    .padding(.leading, 24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            }
+            if let p = locked { LockOverlay(series: series, p: p, busy: busy, compact: !fullscreen, onCredit: { unlockCredit(p) }, onAd: { adFor = p.id }) }
+            if let e = error { ZStack { Color(hex: 0x08080C, alpha: 0.8); ErrorBox(msg: e) { reloadTick += 1 } } }
         }
+        .frame(width: w, height: h)
+        .clipped()
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { loc in
+            guard playable else { return }
+            if loc.x < w / 3 { m.seek(max(0, m.time - 10)) }
+            else if loc.x > w * 2 / 3 { m.seek(m.time + 10) }
+            else { m.toggle() }
+        }
+        .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { controls.toggle() } }
     }
 
-    @ViewBuilder private func videoArea(fill: Bool) -> some View {
-        if info?.youtube == true, let id = info?.src { YoutubeView(id: id).id(id) }
-        else {
-            if wide { VideoSurface(player: m.player, fill: fill) }
-            else { VideoSurface(player: m.player, fill: fill).onTap { m.toggle() } }
+    // ---------------- Bang chon (tap / phu de / toc do / cai dat) ----------------
+    @ViewBuilder private func panelView(_ which: String, land: Bool, maxH: CGFloat) -> some View {
+        ZStack(alignment: land ? .trailing : .bottom) {
+            Color(hex: 0, alpha: 0.5).ignoresSafeArea().onTapGesture { panel = nil }
+            VStack(alignment: .leading, spacing: 0) {
+                switch which {
+                case "eps":
+                    SheetTitle(t: T.t("Danh sách tập (\(episodes.count))", "Episodes (\(episodes.count))")) { panel = nil }
+                    ScrollView { EpGrid(eps: episodes, current: cur) { e in cur = e.id; panel = nil } }
+                case "subs":
+                    SheetTitle(t: T.t("Phụ đề", "Subtitles")) { panel = nil }
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            SheetOpt(text: T.t("Tắt", "Off"), on: !subOn) { subLang = nil; panel = nil }
+                            if tracks.isEmpty { Text(T.t("Tập này chưa có phụ đề.", "No subtitles for this episode.")).font(.bv(15)).foregroundColor(C.muted).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading) }
+                            ForEach(Array(tracks.enumerated()), id: \.offset) { i, t in
+                                SheetOpt(text: t.label.isEmpty ? t.lang : t.label, on: subOn && (subLang == t.lang || (subLang == "" && i == 0))) { subLang = t.lang; panel = nil }
+                            }
+                        }
+                    }
+                case "speed":
+                    SheetTitle(t: T.t("Tốc độ phát", "Playback speed")) { panel = nil }
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 2], id: \.self) { v in SheetOpt(text: spd(v), on: speed == v) { speed = v; panel = nil } }
+                        }
+                    }
+                default:
+                    SheetTitle(t: T.t("Cài đặt", "Settings")) { panel = nil }
+                    SheetRow(icon: Ic.speed, text: T.t("Tốc độ phát", "Playback speed"), value: spd(speed)) { panel = "speed" }
+                    SheetRow(icon: Ic.cc, text: T.t("Phụ đề", "Subtitles"), value: subName) { panel = "subs" }
+                    SheetRow(icon: Ic.list, text: T.t("Tự chuyển tập", "Autoplay next"), value: autoNext ? T.t("Bật", "On") : T.t("Tắt", "Off")) { autoNext.toggle() }
+                    if play != nil && series != nil && !offline {
+                        SheetRow(icon: Ic.down, text: T.t("Tải về xem offline", "Download for offline"), value: dlLabel(play?.id)) { download(); panel = nil }
+                    }
+                }
+            }
+            .padding(18)
+            .frame(maxWidth: land ? 360 : .infinity, maxHeight: land ? .infinity : maxH * 0.62, alignment: .topLeading)
+            .fixedSize(horizontal: false, vertical: !land)
+            .background(Color(hex: 0x16161E).clipShape(land ? AnyShape(LeftRounded(r: 18)) : AnyShape(TopRounded(r: 18))).ignoresSafeArea())
+            .onTapGesture {}
         }
+        .transition(.opacity)
     }
 
-    private func backAction() { if fullscreen { setFullscreen(false) } else { Router.shared.back() } }
+    private func dlLabel(_ epId: Int?) -> String {
+        guard let id = epId else { return "" }
+        if dl.isDone(id) { return T.t("Đã tải", "Downloaded") }
+        if dl.active[id] != nil { return T.t("Đang tải", "Downloading") }
+        return ""
+    }
+
+    // MARK: Hanh dong
 
     private func setFullscreen(_ on: Bool) {
         fullscreen = on
-        ui.fullscreen = on
-        Orientation.set(landscape: on)
+        ui.fullscreen = on && wide
+        Orientation.set(landscape: on && wide)
     }
 
-    // MARK: Du lieu
-
     private func loadDetail() async {
-        guard !offline || detail == nil else { return }
-        if offline { return }
+        guard !offline else { return }
         if let d: SeriesDetail = try? await Api.get("/api/series/\(seriesId)") { detail = d; fav = d.favorite }
     }
 
     private func loadEpisode() async {
-        loadErr = nil; lockInfo = nil
-        // Tap da tai ve: phat file tren may (khong can mang).
-        if offline, let item = dl.item(cur), FileManager.default.fileExists(atPath: Downloads.file(cur).path) {
-            info = PlayInfoLocal.make(item)
-            m.load(Downloads.file(cur))
-            m.loadSubs([], offlineFile: item.subs["vi"].map { Downloads.dir.appendingPathComponent($0) } ?? item.subs.values.first.map { Downloads.dir.appendingPathComponent($0) })
-            return
-        }
-        do {
-            let p: PlayInfo = try await Api.get("/api/episodes/\(cur)/play")
-            info = p
-            if p.youtube { m.stop(); m.cues = []; return }
-            // Da tai ve roi thi phat ban tren may cho nhanh.
-            if let item = dl.item(cur) {
-                m.load(Downloads.file(cur), start: detail?.history?.episodeId == cur ? (detail?.history?.position ?? 0) : 0)
-                m.loadSubs([], offlineFile: item.subs.values.first.map { Downloads.dir.appendingPathComponent($0) })
-            } else if let u = Api.url(p.src) {
-                m.load(u, start: detail?.history?.episodeId == cur ? (detail?.history?.position ?? 0) : 0)
-                m.loadSubs(p.subtitles)
+        saveHistory()
+        m.stop()
+        play = nil; locked = nil; offItem = nil; error = nil; loaded = false
+        let local = dl.item(cur)
+        if offline, let it = local {
+            offItem = it
+        } else {
+            do {
+                play = try await Api.get("/api/episodes/\(cur)/play")
+            } catch let e as ApiError {
+                if e.status == 402, let d = e.data, let p = try? Api.decoder.decode(PlayInfo.self, from: d) { locked = p }
+                else if let it = local { offItem = it }          // mat mang: phat ban da tai
+                else { error = e.message }
+            } catch {
+                if let it = local { offItem = it } else { self.error = error.localizedDescription }
             }
-        } catch let e as ApiError where e.status == 402 {
-            m.stop()
-            if let d = e.data, let p = try? Api.decoder.decode(PlayInfo.self, from: d) { lockInfo = p; info = nil }
-        } catch let e as ApiError where e.status == 0 {
-            // Mat mang: con ban da tai thi phat ban do.
-            if let item = dl.item(cur) {
-                info = PlayInfoLocal.make(item)
-                m.load(Downloads.file(cur))
-                m.loadSubs([], offlineFile: item.subs.values.first.map { Downloads.dir.appendingPathComponent($0) })
-            } else { loadErr = e.message }
-        } catch { loadErr = (error as? ApiError)?.message ?? error.localizedDescription }
+        }
+        loaded = true
+        // Chua co danh sach tap (vd. mo tu link): doi lay de biet vi tri xem do.
+        if detail == nil && !offline { for _ in 0..<20 where detail == nil { try? await Task.sleep(nanoseconds: 100_000_000) } }
+        let h = detail?.history
+        let start = h?.episodeId == cur ? (h?.position ?? 0) : 0
+        if let it = offItem {
+            m.load(Downloads.file(it.epId), start: start)
+        } else if let p = play, !p.youtube, let src = p.src {
+            // Da tai ve roi thi phat ban tren may cho nhanh.
+            if let it = local, FileManager.default.fileExists(atPath: Downloads.file(it.epId).path) { m.load(Downloads.file(it.epId), start: start) }
+            else if let u = Api.url(src) { m.load(u, start: start) }
+        }
+        m.setRate(speed)
+        applySubs()
+        controls = true
+    }
+
+    private func applySubs() {
+        guard let t = curTrack else { m.setSubs(nil); return }
+        if offItem != nil { m.setSubs(Downloads.dir.appendingPathComponent(t.url)) }
+        else { m.setSubs(Api.url(t.url)) }
     }
 
     private func saveHistory() {
-        guard !offline, info != nil, m.time > 1 else { return }
-        let ep = cur, pos = m.time
+        guard let p = play, !p.youtube, m.time > 1 else { return }
+        let ep = p.id, pos = m.time
         Task { _ = try? await Api.request("POST", "/api/history", ["episode_id": ep, "position": pos]) }
-    }
-
-    private func go(_ id: Int) { guard id != cur else { return }; saveHistory(); cur = id }
-    private func next() {
-        if offline {
-            let list = dl.items.filter { $0.seriesId == seriesId }.sorted { $0.number < $1.number }
-            if let i = list.firstIndex(where: { $0.epId == cur }), i + 1 < list.count { go(list[i + 1].epId) }
-            return
-        }
-        if let i = episodes.firstIndex(where: { $0.id == cur }), i + 1 < episodes.count { go(episodes[i + 1].id) }
-        else if !episodes.isEmpty { toast(T.t("Đây là tập cuối.", "This is the last episode.")) }
-    }
-    private func prev() {
-        if offline {
-            let list = dl.items.filter { $0.seriesId == seriesId }.sorted { $0.number < $1.number }
-            if let i = list.firstIndex(where: { $0.epId == cur }), i > 0 { go(list[i - 1].epId) }
-            return
-        }
-        if let i = episodes.firstIndex(where: { $0.id == cur }), i > 0 { go(episodes[i - 1].id) }
     }
 
     private func unlockCredit(_ p: PlayInfo) {
@@ -270,10 +345,10 @@ struct PlayerView: View {
                 let r: UnlockResult = try await Api.post("/api/episodes/\(p.id)/unlock")
                 app.credits = r.credits
                 toast(T.t("Đã mở khoá tập \(p.number)", "EP. \(p.number) unlocked"))
-                reload += 1
-                if let d: SeriesDetail = try? await Api.get("/api/series/\(seriesId)") { detail = d }
+                reloadTick += 1
             } catch let e as ApiError where e.status == 402 {
-                ui.ask(T.t("Không đủ credit", "Not enough credits"), T.t("Nhận thêm credit miễn phí bằng điểm danh và xem quảng cáo.", "Earn free credits with daily check-in and ads."), T.t("Nhận credit", "Earn credits")) { Router.shared.go(.rewards) }
+                ui.ask(T.t("Không đủ credit", "Not enough credits"), T.t("Nhận thêm credit miễn phí bằng điểm danh và xem quảng cáo.", "Earn free credits with daily check-in and ads."),
+                       T.t("Nhận credit", "Earn credits")) { Router.shared.go(.rewards) }
             } catch { toastErr(error) }
             busy = false
         }
@@ -284,10 +359,19 @@ struct PlayerView: View {
             do {
                 let r: FavResult = try await Api.post("/api/favorites/\(seriesId)")
                 fav = r.favorite
-                if r.favorite { NewEps.askPermission() }
                 toast(r.favorite ? T.t("Đã lưu vào Danh sách", "Saved to My list") : T.t("Đã bỏ khỏi Danh sách", "Removed from My list"))
             } catch { toastErr(error) }
         }
+    }
+
+    private func download() {
+        guard let p = play, let s = series else { return }
+        if dl.isDone(p.id) { toast(T.t("Tập này đã được tải", "Already downloaded")); return }
+        if dl.active[p.id] != nil { toast(T.t("Đang tải…", "Downloading…")); return }
+        if p.youtube { toast(T.t("Tập YouTube không tải về được.", "YouTube episodes can't be downloaded.")); return }
+        NewEps.askPermission()
+        dl.start(series: s, ep: Episode(id: p.id, number: p.number, access: p.access))
+        toast(T.t("Đang tải tập \(p.number)…", "Downloading EP. \(p.number)…"))
     }
 
     private func share() {
@@ -304,185 +388,445 @@ struct PlayerView: View {
 
 struct AdTarget: Identifiable { let id: Int }
 
-/// Tao PlayInfo cho tap da tai (phat offline).
-enum PlayInfoLocal {
-    static func make(_ m: DlItem) -> PlayInfo? {
-        let json = "{\"id\":\(m.epId),\"number\":\(m.number),\"series_id\":\(m.seriesId),\"title\":\"\",\"access\":\"offline\"}"
-        return try? Api.decoder.decode(PlayInfo.self, from: Data(json.utf8))
-    }
-}
+private func spd(_ v: Float) -> String { (v == v.rounded() ? "\(Int(v))" : "\(v)") + "x" }
 
+/// Phu de: chu trang dam, vien den (giong CaptionStyle EDGE_TYPE_OUTLINE).
 private struct SubText: View {
     let t: String
+    var size: CGFloat = 17
     var body: some View {
-        Text(t).font(.bv(16, .semibold)).foregroundColor(.white).multilineTextAlignment(.center)
-            .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(Color.black.opacity(0.55)).clipShape(RoundedRectangle(cornerRadius: 6))
-            .padding(.horizontal, 24)
+        ZStack {
+            ForEach(0..<8, id: \.self) { k in
+                let a = Double(k) * .pi / 4
+                Text(t).font(.system(size: size, weight: .bold)).foregroundColor(.black).multilineTextAlignment(.center)
+                    .offset(x: CGFloat(cos(a) * 1.4), y: CGFloat(sin(a) * 1.4))
+            }
+            Text(t).font(.system(size: size, weight: .bold)).foregroundColor(.white).multilineTextAlignment(.center)
+        }
     }
 }
 
-private struct SideBtn: View {
-    let icon: String
-    let label: String
-    var tint: Color = .white
+/// Nut tron ben phai cua reel (.side button).
+private struct SideBtn<Content: View>: View {
+    let label: String?
+    let action: () -> Void
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        VStack(spacing: 3) {
+            content().frame(width: 46, height: 46).background(Color(hex: 0x14141C, alpha: 0.6)).clipShape(Circle()).onTap(action)
+            if let label { Text(label).font(.bv(11.5, .semibold)).foregroundColor(.white) }
+        }
+    }
+}
+
+private struct DlIcon: View {
+    let epId: Int?
+    @ObservedObject private var dl = Downloads.shared
+    var body: some View {
+        if let id = epId, dl.isDone(id) { Ico(Ic.check, 22, C.ok) }
+        else if let id = epId, dl.active[id] != nil { ProgressView().tint(.white) }
+        else { Ico(Ic.down, 22, .white) }
+    }
+}
+
+/// Thanh tua: ray mau chuyen sac + num khi dang dung / dang keo; meo thoi gian khi keo.
+private struct SeekRail: View {
+    let pos: Double
+    let dur: Double
+    @Binding var seeking: Double?
+    var thick: CGFloat = 3
+    var knob = true
+    var showTip = true
+    var onTouch: (() -> Void)? = nil
+    let onSeekDone: (Double) -> Void
+    var body: some View {
+        let shown = seeking ?? pos
+        let frac = dur > 0 ? min(1, max(0, shown / dur)) : 0
+        VStack(spacing: 0) {
+            if let s = seeking, showTip {
+                Text("\(T.time(s)) / \(T.time(dur))").font(.bv(13, .semibold)).foregroundColor(.white)
+                    .padding(.horizontal, 10).padding(.vertical, 4).background(Color(hex: 0, alpha: 0.6)).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .padding(.bottom, 4)
+            }
+            GeometryReader { g in
+                let w = g.size.width
+                ZStack(alignment: .bottomLeading) {
+                    Rectangle().fill(Color.white.opacity(0.25)).frame(height: thick)
+                    Rectangle().fill(C.gradH).frame(width: w * frac, height: thick)
+                    if knob { Circle().fill(Color.white).frame(width: 12, height: 12).offset(x: max(0, w * frac - 6), y: 6 - thick / 2) }
+                }
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { v in guard dur > 0 else { return }; seeking = min(dur, max(0, Double(v.location.x / w) * dur)); onTouch?() }
+                    .onEnded { _ in if let s = seeking { onSeekDone(s) }; seeking = nil })
+            }
+            .frame(height: 22)
+        }
+    }
+}
+
+/// Thanh dieu khien phim ngang (top: ‹ ten ⚙; giua: play; duoi: ray + nut; toan man hinh: hang nut vien).
+private struct WideControls: View {
+    let visible: Bool
+    let fullscreen: Bool
+    let title: String
+    let playing: Bool
+    let pos: Double
+    let dur: Double
+    @Binding var seeking: Double?
+    let muted: Bool
+    let subOn: Bool
+    let hasNext: Bool
+    let hasPrev: Bool
+    let speed: Float
+    let autoNext: Bool
+    let onBack: () -> Void, onPlay: () -> Void, onPrev: () -> Void, onNext: () -> Void, onMute: () -> Void, onSubs: () -> Void, onEps: () -> Void
+    let onGear: () -> Void, onSpeed: () -> Void, onAuto: () -> Void, onFs: () -> Void
+    let onSeekDone: (Double) -> Void
+    let onTouch: () -> Void
+    var body: some View {
+        ZStack {
+            if visible {
+                ZStack {
+                    LinearGradient(stops: [.init(color: Color(hex: 0, alpha: 0.65), location: 0), .init(color: .clear, location: 0.3),
+                                           .init(color: .clear, location: 0.62), .init(color: Color(hex: 0, alpha: 0.7), location: 1)], startPoint: .top, endPoint: .bottom)
+                        .allowsHitTesting(false)
+                    VStack(spacing: 0) {
+                        HStack(spacing: 0) {
+                            CtlBtn(action: onBack) { Text("‹").font(.system(size: 30)).foregroundColor(.white).offset(y: -2) }
+                            Text(title).font(.bv(15, .semibold)).foregroundColor(.white).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                            CtlBtn(action: onGear) { Ico(Ic.gear, 21, .white) }
+                        }
+                        .padding(.horizontal, 6).padding(.vertical, 4)
+                        Spacer()
+                        VStack(spacing: 0) {
+                            SeekRail(pos: pos, dur: dur, seeking: $seeking, thick: 4, knob: true, showTip: false, onTouch: onTouch, onSeekDone: onSeekDone).padding(.horizontal, 4)
+                            HStack(spacing: 0) {
+                                CtlBtn(action: onPlay) { Ico(playing ? Ic.pause : Ic.play, 20, .white) }
+                                if fullscreen || hasPrev { CtlBtn(enabled: hasPrev, action: onPrev) { Ico(Ic.prev, 20, .white) } }
+                                CtlBtn(enabled: hasNext, action: onNext) { Ico(Ic.next, 20, .white) }
+                                CtlBtn(action: onMute) { Ico(muted ? Ic.volOff : Ic.vol, 20, .white) }
+                                Text("\(T.time(seeking ?? pos)) / \(T.time(dur))").font(.bv(12.5)).foregroundColor(.white).lineLimit(1).padding(.leading, 4)
+                                Spacer(minLength: 4)
+                                CtlBtn(action: onSubs) { Ico(Ic.cc, 21, subOn ? .white : Color.white.opacity(0.55)) }
+                                if !fullscreen {
+                                    Text(T.t("☰ Tập", "☰ Eps")).font(.bv(13, .semibold)).foregroundColor(.white).padding(.horizontal, 8).padding(.vertical, 6).onTap(onEps)
+                                }
+                                CtlBtn(action: onFs) { Ico(fullscreen ? Ic.fsExit : Ic.fs, 20, .white) }
+                            }
+                            .frame(height: 40)
+                            if fullscreen {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        FsPill(text: "\(T.t("Tốc độ", "Speed")) (\(spd(speed)))", action: onSpeed)
+                                        FsPill(text: T.t("Danh sách tập", "Episodes"), action: onEps)
+                                        FsPill(text: T.t("Phụ đề", "Subtitles"), action: onSubs)
+                                        FsPill(text: autoNext ? T.t("Tự động ✓", "Autoplay ✓") : T.t("Tự động", "Autoplay"), action: onAuto)
+                                        if hasNext { FsPill(text: T.t("Tập tiếp ›", "Next ›"), action: onNext) }
+                                    }.frame(maxWidth: .infinity)
+                                }.padding(.bottom, 6)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                    }
+                    .padding(fullscreen ? EdgeInsets(top: 8, leading: 34, bottom: 10, trailing: 34) : EdgeInsets())
+                    Ico(playing ? Ic.pause : Ic.play, fullscreen ? 30 : 26, .white).offset(x: playing ? 0 : 2)
+                        .frame(width: fullscreen ? 66 : 56, height: fullscreen ? 66 : 56).background(Color(hex: 0, alpha: 0.4)).clipShape(Circle())
+                        .onTap(onPlay)
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: visible)
+    }
+}
+
+private struct CtlBtn<Content: View>: View {
+    var enabled = true
+    let action: () -> Void
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        content().frame(width: 38, height: 38).opacity(enabled ? 1 : 0.35).contentShape(Circle())
+            .onTapGesture { if enabled { action() } }
+    }
+}
+
+private struct FsPill: View {
+    let text: String
     let action: () -> Void
     var body: some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 26)).foregroundColor(tint).shadow(color: .black.opacity(0.5), radius: 3)
-                Text(label).font(.bv(11, .semibold)).foregroundColor(.white).shadow(color: .black.opacity(0.6), radius: 2)
-            }
-        }.buttonStyle(.plain)
+        Text(text).font(.bv(13, .semibold)).foregroundColor(.white).lineLimit(1)
+            .padding(.horizontal, 14).padding(.vertical, 7).background(Color.white.opacity(0.2)).clipShape(Capsule())
+            .onTap(action)
     }
 }
 
-/// Phan duoi trinh phat phim ngang: ten, nut, tab Danh sach tap / Gioi thieu.
+/// Thanh do sang (toan man hinh, ben trai).
+private struct BrightnessBar: View {
+    @Binding var value: CGFloat
+    var body: some View {
+        VStack(spacing: 6) {
+            Ico(Ic.sun, 16, .white)
+            GeometryReader { g in
+                ZStack(alignment: .bottom) {
+                    Capsule().fill(Color.white.opacity(0.33)).frame(width: 4)
+                    Capsule().fill(Color.white).frame(width: 4, height: g.size.height * value)
+                    Circle().fill(Color.white).frame(width: 14, height: 14).offset(y: -(g.size.height * value) + 7)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { v in value = min(1, max(0, 1 - v.location.y / g.size.height)) })
+            }
+        }
+        .padding(.vertical, 10)
+        .background(Color(hex: 0, alpha: 0.55)).clipShape(Capsule())
+    }
+}
+
+/// Phan duoi trinh phat phim ngang: tieu de, nut luu/chia se, tab Danh sach tap / Gioi thieu.
 private struct WideBelow: View {
+    let series: Series?
     let title: String
     let episodes: [Episode]
     let cur: Int
     let fav: Bool
     @Binding var tab: Int
-    let series: Series?
     let onFav: () -> Void
     let onShare: () -> Void
     let onEp: (Episode) -> Void
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top) {
-                    Text(title.uppercased()).font(.bv(18, .heavy)).foregroundColor(C.text).lineLimit(2)
-                    Spacer()
-                    Button(action: onFav) { Image(systemName: fav ? "bookmark.fill" : "bookmark").frame(width: 40, height: 40).background(C.surface2).clipShape(Circle()) }
-                    Button(action: onShare) { Image(systemName: "square.and.arrow.up").frame(width: 40, height: 40).background(C.surface2).clipShape(Circle()) }
-                }.foregroundColor(C.text)
-                Picker("", selection: $tab) {
-                    Text(T.t("Danh sách tập", "Episodes")).tag(0)
-                    Text(T.t("Giới thiệu", "About")).tag(1)
-                }.pickerStyle(.segmented)
-                if tab == 0 {
-                    LazyVStack(spacing: 10) {
-                        ForEach(episodes) { e in
-                            HStack(spacing: 12) {
-                                ZStack {
-                                    if let u = e.thumbURL { AsyncImage(url: u) { i in i.resizable().scaledToFill() } placeholder: { C.surface2 } } else { C.surface2 }
-                                    if e.locked { Image(systemName: "lock.fill").foregroundColor(.white).padding(6).background(Color.black.opacity(0.5)).clipShape(Circle()) }
-                                }
-                                .frame(width: 128, height: 72).clipShape(RoundedRectangle(cornerRadius: 9))
-                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(e.id == cur ? C.accent : .clear, lineWidth: 2))
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(T.ep(e.number) + ((e.title ?? "").isEmpty ? "" : " · \(e.title ?? "")")).font(.bv(14.5, .semibold)).foregroundColor(e.id == cur ? C.accent : C.text).lineLimit(2)
-                                    if e.access == "free" { Text(T.t("Miễn phí", "Free")).font(.bv(12, .semibold)).foregroundColor(C.ok) }
-                                    else if e.locked { Text(T.t("Cần mở khoá", "Locked")).font(.bv(12)).foregroundColor(C.muted) }
-                                }
-                                Spacer()
-                            }.onTap { onEp(e) }
+            LazyVStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(title.uppercased()).font(.bv(21, .heavy)).foregroundColor(C.text)
+                        if let s = series {
+                            Text(([T.eps(episodes.count), T.t("\(T.views(s.views)) lượt xem", "\(T.views(s.views)) views")] + s.genreList.prefix(2)).joined(separator: " · "))
+                                .font(.bv(13)).foregroundColor(C.muted).padding(.top, 4)
                         }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    if series != nil {
+                        RoundBtn(action: onFav) { Ico(fav ? Ic.bookmarkFill : Ic.bookmark, 19, fav ? C.accent : C.text) }
+                        RoundBtn(action: onShare) { Ico(Ic.link, 19) }.padding(.leading, 8)
                     }
-                } else {
-                    Text(series?.description ?? "").font(.bv(14)).foregroundColor(C.text.opacity(0.85)).lineSpacing(4)
-                    if let s = series { FlowChips(items: s.genreList) }
                 }
-            }.padding(16)
+                .padding(.horizontal, 16).padding(.top, 16)
+                HStack(spacing: 22) {
+                    ForEach(0..<2, id: \.self) { i in
+                        VStack(spacing: 0) {
+                            Text(i == 0 ? T.t("Danh sách tập", "Episodes") + " \(episodes.count)" : T.t("Giới thiệu", "About"))
+                                .font(.bv(15, tab == i ? .bold : .semibold)).foregroundColor(tab == i ? C.text : C.muted).padding(.vertical, 8)
+                            Capsule().fill(tab == i ? AnyShapeStyle(C.gradH) : AnyShapeStyle(Color.clear)).frame(width: 28, height: 3)
+                        }
+                        .onTap { tab = i }
+                    }
+                }
+                .padding(.horizontal, 16).padding(.top, 14)
+                Line()
+                if tab == 0 {
+                    ForEach(episodes) { e in WideEpRow(s: series, e: e, current: e.id == cur).onTap { onEp(e) } }
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        let d = (series?.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        Text(d.isEmpty ? T.t("Chưa có giới thiệu.", "No description yet.") : d).font(.bv(15)).foregroundColor(Color(hex: 0xC9C7D6)).lineSpacing(6)
+                        if let s = series, !s.genreList.isEmpty {
+                            FlowLayout(spacing: 8) {
+                                ForEach(s.genreList, id: \.self) { g in Chip(g) { Router.shared.go(.browse(title: T.t("Thể loại: \(g)", "Genre: \(g)"), genre: g)) } }
+                            }.padding(.top, 14)
+                        }
+                    }.padding(16)
+                }
+            }
+            .padding(.bottom, 24)
         }
     }
 }
 
-/// Bang chon: danh sach tap / toc do / phu de.
-private struct PlayerPanel: View {
-    let kind: String
-    let episodes: [Episode]
-    let cur: Int
-    @ObservedObject var m: PlayerModel
-    let onEp: (Episode) -> Void
+private struct RoundBtn<Content: View>: View {
+    let action: () -> Void
+    @ViewBuilder let content: () -> Content
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if kind == "eps" {
-                    Text(T.t("Danh sách tập", "Episodes")).font(.bv(19, .bold))
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 58), spacing: 8)], spacing: 8) {
-                        ForEach(episodes) { e in
-                            ZStack(alignment: .topTrailing) {
-                                Text("\(e.number)").font(.bv(15, .bold)).foregroundColor(.white).frame(maxWidth: .infinity, minHeight: 44)
-                                    .background(e.id == cur ? AnyView(C.gradH) : AnyView(C.surface2)).clipShape(RoundedRectangle(cornerRadius: 10))
-                                if e.locked { Image(systemName: "lock.fill").font(.system(size: 9)).foregroundColor(C.muted).padding(5) }
-                            }.onTap { onEp(e) }
-                        }
-                    }
-                } else {
-                    Text(T.t("Tốc độ phát", "Playback speed")).font(.bv(19, .bold))
-                    HStack(spacing: 8) {
-                        ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { r in
-                            Text(r == 1 ? T.t("Thường", "Normal") : String(format: "%gx", r)).font(.bv(14, .semibold))
-                                .frame(maxWidth: .infinity, minHeight: 40)
-                                .background(m.rate == r ? AnyView(C.gradH) : AnyView(C.surface2)).clipShape(RoundedRectangle(cornerRadius: 10))
-                                .onTap { m.setRate(r) }
-                        }
-                    }
-                    Toggle(T.t("Phụ đề tiếng Việt", "Subtitles"), isOn: $m.subOn).tint(C.accent)
-                }
-            }.padding(20).foregroundColor(C.text)
-        }.background(C.surface.ignoresSafeArea())
+        content().frame(width: 42, height: 42).background(C.surface).clipShape(Circle()).overlay(Circle().stroke(C.line, lineWidth: 1)).onTap(action)
     }
 }
 
-/// Lop khoa tap: mo bang credit / xem quang cao / VIP / dang nhap (giong lockHtml cua web).
+/// Dong tap phim ngang: anh 42% + so tap + mo ta.
+private struct WideEpRow: View {
+    let s: Series?
+    let e: Episode
+    let current: Bool
+    var body: some View {
+        GeometryReader { g in
+            HStack(alignment: .top, spacing: 0) {
+                ZStack {
+                    C.surface2
+                    if let u = e.thumbURL ?? s?.thumbURL(360) ?? s?.coverURL(360) {
+                        AsyncImage(url: u) { ph in if case .success(let i) = ph { i.resizable().scaledToFill() } else { Color.clear } }
+                    }
+                    VStack {
+                        HStack { Spacer(); if e.access == nil { Ico(Ic.lock, 12, C.gold).frame(width: 22, height: 22).background(Color(hex: 0, alpha: 0.6)).clipShape(Circle()) } }
+                        Spacer()
+                        HStack { Spacer(); if let d = e.duration, d > 0 { Badge(text: T.time(d)) } }
+                    }.padding(6)
+                }
+                .frame(width: g.size.width * 0.42, height: g.size.width * 0.42 * 9 / 16)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 6) {
+                        Text(T.ep(e.number) + ((e.title ?? "").trimmingCharacters(in: .whitespaces).isEmpty ? "" : " · \(e.title!)"))
+                            .font(.bv(14.5, .semibold)).foregroundColor(current ? Color(hex: 0xFF7A93) : C.text).lineLimit(2)
+                        if current { EqBars() }
+                    }
+                    if let d = e.description, !d.trimmingCharacters(in: .whitespaces).isEmpty {
+                        Text(d).font(.bv(13)).foregroundColor(Color(hex: 0xB9B7C6)).lineLimit(2).padding(.top, 3)
+                    }
+                    if e.access == "free" { Text(T.t("Miễn phí", "Free")).font(.bv(12, .semibold)).foregroundColor(C.ok) }
+                }
+                .padding(.leading, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(height: (UIScreen.main.bounds.width - 32) * 0.42 * 9 / 16)
+        .padding(.horizontal, 16).padding(.vertical, 9)
+        .background(current ? AnyView(LinearGradient(colors: [C.accent.opacity(0.14), .clear], startPoint: .leading, endPoint: .trailing)) : AnyView(Color.clear))
+    }
+}
+
+/// Ba vach nhay (dang phat).
+private struct EqBars: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.18)) { ctx in
+            let t = Int(ctx.date.timeIntervalSinceReferenceDate / 0.18)
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach([0, 2, 1], id: \.self) { k in
+                    let h: CGFloat = [0.35, 0.9, 0.6, 1, 0.5][(t + k) % 5]
+                    RoundedRectangle(cornerRadius: 1).fill(Color(hex: 0xFF7A93)).frame(width: 3, height: 12 * h)
+                }
+            }.frame(height: 12, alignment: .bottom)
+        }
+    }
+}
+
+private struct SheetTitle: View {
+    let t: String
+    let onClose: () -> Void
+    var body: some View {
+        HStack {
+            Text(t).font(.bv(17, .bold)).foregroundColor(C.text).frame(maxWidth: .infinity, alignment: .leading)
+            Ico(Ic.close, 14).frame(width: 32, height: 32).background(C.surface2).clipShape(Circle()).onTap(onClose)
+        }
+        .padding(.bottom, 12)
+    }
+}
+
+/// Lua chon trong bang (.ss-opt) co dau ✓.
+private struct SheetOpt: View {
+    let text: String
+    let on: Bool
+    let action: () -> Void
+    var body: some View {
+        HStack {
+            Text(text).font(.bv(15, on ? .semibold : .regular)).foregroundColor(on ? C.accent : C.text).frame(maxWidth: .infinity, alignment: .leading)
+            if on { Ico(Ic.check, 18, C.accent) }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 13)
+        .background(on ? C.surface2 : Color.clear).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onTap(action)
+    }
+}
+
+/// Dong trong bang cai dat (.ss-list).
+private struct SheetRow: View {
+    let icon: IconDef
+    let text: String
+    let value: String
+    let action: () -> Void
+    var body: some View {
+        HStack(spacing: 0) {
+            Ico(icon, 20, C.muted)
+            Text(text).font(.bv(15)).foregroundColor(C.text).padding(.leading, 12).frame(maxWidth: .infinity, alignment: .leading)
+            Text(value).font(.bv(14)).foregroundColor(C.muted)
+            Ico(Ic.chev, 16, C.muted)
+        }
+        .padding(.horizontal, 6).padding(.vertical, 13)
+        .onTap(action)
+    }
+}
+
+/// Bo tron 2 goc trai (bang ben phai khi xoay ngang).
+struct LeftRounded: Shape {
+    var r: CGFloat
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.maxX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.minX + r, y: rect.minY))
+        p.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.minY + r), control: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - r))
+        p.addQuadCurve(to: CGPoint(x: rect.minX + r, y: rect.maxY), control: CGPoint(x: rect.minX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// Tap dang khoa: noi dung giong het lockHtml cua web.
 private struct LockOverlay: View {
     let series: Series?
     let p: PlayInfo
     let busy: Bool
     var compact = false
+    var topInset: CGFloat = 0
     let onCredit: () -> Void
     let onAd: () -> Void
     @EnvironmentObject var app: AppState
-    @EnvironmentObject var ui: UIState
-
     var body: some View {
         let bonus = T.num(app.site?.signupBonus ?? 0)
         let n = p.adsRemaining > 0 ? p.adsRemaining : p.adsPerUnlock
-        let adLabel = n > 1 ? T.t("Xem \(n) quảng cáo để mở", "Watch \(n) ads to unlock") : T.t("Xem quảng cáo để mở", "Watch an ad to unlock")
-        ZStack {
-            if let s = series { Cover(series: s, wide: s.wide).blur(radius: 6) }
+        let adLabel = n > 1 ? T.t("▶ Xem \(n) quảng cáo để mở", "▶ Watch \(n) ads to unlock") : T.t("▶ Xem quảng cáo để mở", "▶ Watch an ad to unlock")
+        ZStack(alignment: .topLeading) {
+            if let s = series { Cover(series: s, wide: s.wide) }
             Color(hex: 0x08080C, alpha: 0.85)
             ScrollView {
-                VStack(spacing: compact ? 7 : 11) {
-                    Image(systemName: "lock.fill").font(.system(size: compact ? 26 : 38)).foregroundColor(.white)
+                VStack(spacing: compact ? 7 : 10) {
+                    Text("🔒").font(.system(size: compact ? 28 : 40))
                     Text(T.t("Tập \(p.number) đang khoá", "EP. \(p.number) is locked")).font(.bv(19, .bold)).foregroundColor(.white)
                     if p.needLogin {
-                        let canAd = p.guestAd && p.adsLeft > 0 && (p.unlocksLeft == nil || (p.unlocksLeft ?? 0) > 0)
+                        let canAd = p.guestAd && p.adsLeft > 0 && (p.unlocksLeft == nil || p.unlocksLeft! > 0)
                         if canAd {
-                            Text(T.t("Không cần đăng nhập: xem quảng cáo là mở được ngay", "No sign-in needed: watch an ad to unlock now") + (p.unlocksLeft.map { T.t(" (còn \($0) tập hôm nay)", " (\($0) left today)") } ?? "") + ".")
-                                .font(.bv(14)).foregroundColor(C.muted).multilineTextAlignment(.center)
-                            WBtn(adLabel, kind: .primary, icon: "play.fill", enabled: !busy, action: onAd).frame(width: 260)
+                            Text(T.t("Không cần đăng nhập: xem quảng cáo là mở được ngay", "No sign-in needed: watch an ad to unlock now")
+                                 + (p.unlocksLeft.map { T.t(" (còn \($0) tập hôm nay)", " (\($0) left today)") } ?? "") + ".")
+                                .font(.bv(15)).foregroundColor(C.muted).multilineTextAlignment(.center)
+                            WBtn(adLabel, kind: .primary, enabled: !busy, action: onAd).frame(width: 240)
                             if p.guestCredit && p.credits >= p.price {
-                                WBtn(T.t("Mở khoá — \(T.num(p.price)) credit (có \(T.num(p.credits)))", "Unlock — \(T.num(p.price)) credits (have \(T.num(p.credits)))"), enabled: !busy, action: onCredit).frame(width: 260)
+                                WBtn(T.t("Mở khoá — \(T.num(p.price)) credit (có \(T.num(p.credits)))", "Unlock — \(T.num(p.price)) credits (have \(T.num(p.credits)))"),
+                                     full: true, enabled: !busy, action: onCredit).frame(width: 240)
                             }
                             Text(T.t("hoặc đăng nhập để dùng credit / VIP", "or sign in to use credits / VIP")).font(.bv(12.5)).foregroundColor(C.muted)
                             HStack(spacing: 8) {
-                                WBtn(T.t("Đăng nhập", "Sign in"), small: true) { ui.loginSheet = true }
-                                WBtn(T.t("Đăng ký — tặng \(bonus) credit", "Sign up — get \(bonus) credits"), small: true) { Router.shared.go(.login(register: true)) }
+                                WBtn(T.t("Đăng nhập", "Sign in"), size: .sm) { UIState.shared.loginSheet = true }
+                                WBtn(T.t("Đăng ký — tặng \(bonus) credit", "Sign up — get \(bonus) credits"), size: .sm) { Router.shared.go(.login(register: true)) }
                             }
                         } else {
                             let pre = p.guestAd && p.unlocksLeft == 0 ? T.t("Hôm nay bạn đã mở hết số tập dành cho khách. ", "You've used today's guest unlocks. ")
                                 : (p.guestAd && p.adsLeft <= 0 ? T.t("Bạn đã xem hết lượt quảng cáo hôm nay. ", "You've used all of today's ads. ") : "")
-                            Text(pre + T.t("Đăng nhập để mở khoá và xem tiếp.", "Sign in to unlock and keep watching.")).font(.bv(14)).foregroundColor(C.muted).multilineTextAlignment(.center)
-                            WBtn(T.t("Đăng nhập", "Sign in"), kind: .primary) { ui.loginSheet = true }.frame(width: 260)
-                            WBtn(T.t("Đăng ký — tặng \(bonus) credit", "Sign up — get \(bonus) credits")) { Router.shared.go(.login(register: true)) }.frame(width: 260)
+                            Text(pre + T.t("Đăng nhập để mở khoá và xem tiếp.", "Sign in to unlock and keep watching.")).font(.bv(15)).foregroundColor(C.muted).multilineTextAlignment(.center)
+                            WBtn(T.t("Đăng nhập", "Sign in"), kind: .primary, full: true) { UIState.shared.loginSheet = true }.frame(width: 240)
+                            WBtn(T.t("Đăng ký — tặng \(bonus) credit", "Sign up — get \(bonus) credits"), full: true) { Router.shared.go(.login(register: true)) }.frame(width: 240)
                         }
                     } else {
-                        Text(T.t("Bạn đang có \(T.num(p.credits)) credit", "You have \(T.num(p.credits)) credits")).font(.bv(14)).foregroundColor(C.muted)
-                        WBtn(T.t("Mở khoá — \(T.num(p.price)) credit", "Unlock — \(T.num(p.price)) credits"), kind: .primary, enabled: !busy, action: onCredit).frame(width: 260)
+                        Text(T.t("Bạn đang có \(T.num(p.credits)) credit", "You have \(T.num(p.credits)) credits")).font(.bv(15)).foregroundColor(C.muted)
+                        WBtn(T.t("Mở khoá — \(T.num(p.price)) credit", "Unlock — \(T.num(p.price)) credits"), kind: .primary, full: true, enabled: !busy, action: onCredit).frame(width: 240)
                         if p.unlockByAd && p.adsLeft > 0 {
-                            WBtn(adLabel + T.t(" (còn \(p.adsLeft) lượt)", " (\(p.adsLeft) left)"), icon: "play.fill", enabled: !busy, action: onAd).frame(width: 260)
+                            WBtn(adLabel + T.t(" (còn \(p.adsLeft) lượt)", " (\(p.adsLeft) left)"), full: true, enabled: !busy, action: onAd).frame(width: 240)
                         }
-                        WBtn(T.t("Đổi credit lấy VIP", "Use credits for VIP"), kind: .gold) { Router.shared.toTab(1) }.frame(width: 260)
+                        WBtn(T.t("Đổi credit lấy VIP", "Use credits for VIP"), kind: .gold, full: true) { Router.shared.toTab(1) }.frame(width: 240)
                     }
                 }
+                .padding(.horizontal, 20).padding(.vertical, compact ? 14 : 56)
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, 20).padding(.vertical, compact ? 14 : 70)
             }
-            VStack { HStack { BackCircle(); Spacer() }.padding(12); Spacer() }
+            BackCircle().padding(.top, compact ? 0 : topInset).padding(compact ? 8 : 12)
         }
     }
 }

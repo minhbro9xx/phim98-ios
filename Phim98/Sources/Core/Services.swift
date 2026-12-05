@@ -11,6 +11,7 @@ struct DlItem: Codable, Identifiable, Hashable {
     let seriesTitle: String
     let number: Int
     var wide: Bool = false
+    var cover: String? = nil
     var subs: [String: String] = [:]   // lang -> ten file vtt
     var id: Int { epId }
 }
@@ -42,6 +43,9 @@ final class Downloads: NSObject, ObservableObject {
 
     func isDone(_ epId: Int) -> Bool { items.contains { $0.epId == epId } }
     func item(_ epId: Int) -> DlItem? { items.first { $0.epId == epId } }
+    /// Cac tap dang tai (chua xong).
+    var queued: [DlItem] { pending.values.sorted { $0.epId < $1.epId } }
+    func bytes(_ epId: Int) -> Int64 { (try? FileManager.default.attributesOfItem(atPath: Self.file(epId).path)[.size] as? Int64) ?? 0 }
 
     var sizeText: String? {
         let total = items.reduce(Int64(0)) { acc, m in
@@ -69,7 +73,7 @@ final class Downloads: NSObject, ObservableObject {
                     }
                 }
             }
-            pending[ep.id] = DlItem(epId: ep.id, seriesId: series.id, seriesTitle: series.title, number: ep.number, wide: series.wide, subs: subs)
+            pending[ep.id] = DlItem(epId: ep.id, seriesId: series.id, seriesTitle: series.title, number: ep.number, wide: series.wide, cover: series.cover, subs: subs)
             titles[ep.id] = "\(series.title) · \(T.ep(ep.number))"
             var req = URLRequest(url: u); Api.authorize(&req)
             let task = session.downloadTask(with: req)

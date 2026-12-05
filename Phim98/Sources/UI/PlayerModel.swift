@@ -42,8 +42,8 @@ final class PlayerModel: ObservableObject {
     @Published var playing = false
     @Published var ended = false
     @Published var failed = false
+    @Published var buffering = false
     @Published var cues: [Cue] = []
-    @Published var subOn = Prefs.autoSub
     @Published var rate: Float = 1
     @Published var muted = Prefs.muted
     private var timeObs: Any?
@@ -66,10 +66,10 @@ final class PlayerModel: ObservableObject {
         time = t.seconds.isFinite ? t.seconds : 0
         if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 { duration = d }
         playing = player.timeControlStatus != .paused
+        buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate || (player.currentItem != nil && player.currentItem?.status == .unknown)
     }
 
     var cueText: String? {
-        guard subOn else { return nil }
         return cues.first { time >= $0.start && time <= $0.end }?.text
     }
 
@@ -92,13 +92,16 @@ final class PlayerModel: ObservableObject {
         if autoplay { player.playImmediately(atRate: rate) }
     }
 
-    func loadSubs(_ tracks: [SubTrack], offlineFile: URL? = nil) {
-        cues = []
-        if let f = offlineFile, let s = try? String(contentsOf: f, encoding: .utf8) { cues = VTT.parse(s); return }
-        guard let t = tracks.first(where: { $0.lang == "vi" }) ?? tracks.first, let u = Api.url(t.url) else { return }
+    /// Nap phu de tu 1 file VTT (tren may hoac may chu); nil = tat.
+    private var subURL: URL?
+    func setSubs(_ url: URL?) {
+        guard url != subURL || cues.isEmpty else { return }
+        subURL = url; cues = []
+        guard let u = url else { return }
+        if u.isFileURL { if let s = try? String(contentsOf: u, encoding: .utf8) { cues = VTT.parse(s) }; return }
         Task {
             var r = URLRequest(url: u); Api.authorize(&r)
-            if let (d, _) = try? await Api.session.data(for: r), let s = String(data: d, encoding: .utf8) { cues = VTT.parse(s) }
+            if let (d, _) = try? await Api.session.data(for: r), let s = String(data: d, encoding: .utf8), self.subURL == u { self.cues = VTT.parse(s) }
         }
     }
 
@@ -112,7 +115,7 @@ final class PlayerModel: ObservableObject {
     func seek(_ s: Double) { player.seek(to: CMTime(seconds: max(0, s), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero); time = s }
     func setRate(_ r: Float) { rate = r; if player.timeControlStatus != .paused { player.rate = r } }
     func setMuted(_ m: Bool) { muted = m; player.isMuted = m; Prefs.muted = m }
-    func stop() { player.pause(); player.replaceCurrentItem(with: nil) }
+    func stop() { player.pause(); player.replaceCurrentItem(with: nil); time = 0; duration = 0 }
 }
 
 /// Lop hien video (AVPlayerLayer) trong SwiftUI.

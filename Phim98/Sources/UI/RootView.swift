@@ -1,167 +1,182 @@
 import SwiftUI
 
+/// Khung app giong Root() ben Android: thanh dau (tru trinh phat), noi dung, thanh tab duoi, hop thoai, bang dang nhap, toast.
 struct RootView: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var router: Router
     @EnvironmentObject var ui: UIState
 
+    private var isPlayer: Bool { if case .player = router.top { return true }; return false }
+    private var active: Int {
+        switch router.top {
+        case nil: return router.tab
+        case .rewards: return -1
+        case .ledger, .login: return 3
+        default: return 0
+        }
+    }
+    private var showTabs: Bool { !(isPlayer && ui.fullscreen) }
+
     var body: some View {
         ZStack {
             C.bg.ignoresSafeArea()
-            NavigationStack(path: $router.path) {
-                VStack(spacing: 0) {
-                    TopHeader()
-                    ZStack {
-                        switch router.tab {
-                        case 1: VipView()
-                        case 2: LibraryView()
-                        case 3: MeView()
-                        default: HomeView()
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .background(C.bg)
-                .toolbar(.hidden, for: .navigationBar)
-                .navigationDestination(for: Route.self) { r in
-                    destination(r)
-                        .background(C.bg.ignoresSafeArea())
+            VStack(spacing: 0) {
+                if !isPlayer { TopHeader(onRewards: router.top == .rewards) }
+                NavigationStack(path: $router.path) {
+                    tabContent
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(C.bg)
                         .toolbar(.hidden, for: .navigationBar)
+                        .navigationDestination(for: Route.self) { r in
+                            destination(r)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(C.bg.ignoresSafeArea())
+                                .toolbar(.hidden, for: .navigationBar)
+                        }
+                }
+                if showTabs { TabBar(active: active) }
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+
+            AccountModals()
+            if let c = ui.confirm {
+                WebModal(onDismiss: { ui.confirm = nil }) {
+                    ModalTitle(c.title)
+                    Text(c.text).font(.bv(15)).foregroundColor(C.muted)
+                    ModalActions {
+                        WBtn(T.t("Huỷ", "Cancel")) { ui.confirm = nil }
+                        WBtn(c.ok, kind: .primary) { ui.confirm = nil; c.action() }
+                    }
                 }
             }
-            .id(app.lang)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if showTabBar { TabBar() }
-            }
-
-            if let c = ui.confirm { ConfirmBox(c) }
+            LoginSheet()
             if let t = ui.toast {
-                VStack { Spacer(); ToastView(t: t).padding(.bottom, showTabBar ? 90 : 40) }
-                    .transition(.opacity).allowsHitTesting(false)
+                VStack { Spacer(); ToastView(t: t).padding(.bottom, (showTabs ? 58 : 0) + 16) }
+                    .transition(.opacity.combined(with: .move(edge: .bottom))).allowsHitTesting(false)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: ui.toast)
-        .sheet(isPresented: $ui.loginSheet) { LoginSheet().presentationDetents([.medium, .large]) }
-        .sheet(item: Binding(get: { ui.modal.map { ModalId(id: $0) } }, set: { ui.modal = $0?.id })) { m in
-            AccountModal(kind: m.id).presentationDetents([.medium, .large])
-        }
+        .id(app.lang)
+        .preferredColorScheme(.dark)
     }
 
-    private var showTabBar: Bool {
-        guard !ui.fullscreen else { return false }
-        if case .player = router.path.last { return false }
-        return true
+    @ViewBuilder private var tabContent: some View {
+        switch router.tab {
+        case 1: VipView()
+        case 2: ListView()
+        case 3: MeView()
+        default: HomeView()
+        }
     }
 
     @ViewBuilder private func destination(_ r: Route) -> some View {
         switch r {
         case .series(let id): SeriesView(id: id)
         case .player(let sid, let eid, let offline): PlayerView(seriesId: sid, epId: eid, offline: offline)
-        case .search(let q): SearchView(initial: q)
+        case .search(let q): SearchView(q: q)
         case .browse(let title, let o, let g, let s): BrowseView(title: title, orientation: o, genre: g, sort: s)
         case .ranking(let n): RankingView(newest: n)
         case .login(let reg): LoginView(register: reg)
         case .rewards: RewardsView()
         case .ledger: LedgerView()
-        case .downloads: DownloadsView()
         }
     }
 }
 
-struct ModalId: Identifiable { let id: String }
-
-/// Dau trang: logo, o tim kiem, nut qua (giong .topbar cua web).
+/// Thanh dau (#top): logo, o tim kiem, nut qua.
 struct TopHeader: View {
+    let onRewards: Bool
     @EnvironmentObject var router: Router
+    @EnvironmentObject var ui: UIState
+    @FocusState private var focus: Bool
     var body: some View {
-        HStack(spacing: 10) {
+        VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image("Logo").resizable().frame(width: 30, height: 30).clipShape(RoundedRectangle(cornerRadius: 8))
-                Brand(size: 19)
-            }
-            Button { router.go(.search("")) } label: {
+                HStack(spacing: 7) {
+                    Image("Logo").resizable().frame(width: 30, height: 30).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    Brand(size: 17)
+                }.onTap { router.toTab(0) }
                 HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundColor(C.muted)
-                    Text(T.t("Tìm phim…", "Search…")).font(.bv(14)).foregroundColor(C.muted)
-                    Spacer()
-                }
-                .padding(.horizontal, 14).frame(height: 38)
-                .background(C.surface).clipShape(Capsule())
-            }.buttonStyle(.plain)
-            Button { router.go(.rewards) } label: {
-                Image(systemName: "gift").font(.system(size: 17, weight: .semibold)).foregroundColor(C.gold)
-                    .frame(width: 38, height: 38).background(C.surface).clipShape(Circle())
-            }.buttonStyle(.plain)
-        }
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .overlay(alignment: .bottom) { Rectangle().fill(C.line.opacity(0.6)).frame(height: 0.5) }
-    }
-}
-
-struct Brand: View {
-    var size: CGFloat
-    var body: some View {
-        (Text("Phim").foregroundColor(C.text) + Text("98").foregroundColor(C.accent)).font(.bv(size, .heavy))
-    }
-}
-
-struct TabBar: View {
-    @EnvironmentObject var router: Router
-    var body: some View {
-        let items: [(String, String, String)] = [
-            ("house", "house.fill", T.t("Trang chủ", "Home")),
-            ("sparkles", "sparkles", T.t("Hội viên", "VIP")),
-            ("bookmark", "bookmark.fill", T.t("Danh sách", "My list")),
-            ("person", "person.fill", T.t("Tôi", "Me")),
-        ]
-        HStack {
-            ForEach(0..<items.count, id: \.self) { i in
-                let on = router.path.isEmpty && router.tab == i
-                Button { router.toTab(i) } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: on ? items[i].1 : items[i].0).font(.system(size: 20, weight: on ? .semibold : .regular))
-                        Text(items[i].2).font(.bv(11, on ? .bold : .medium))
+                    Ico(Ic.search, 17, C.muted)
+                    ZStack(alignment: .leading) {
+                        if ui.searchText.isEmpty { Text(T.t("Tìm phim…", "Search…")).font(.bv(15)).foregroundColor(C.muted).lineLimit(1) }
+                        TextField("", text: $ui.searchText).font(.bv(15)).foregroundColor(C.text).tint(C.accent)
+                            .submitLabel(.search).autocorrectionDisabled().focused($focus)
+                            .onSubmit {
+                                focus = false
+                                let q = ui.searchText.trimmingCharacters(in: .whitespaces)
+                                guard !q.isEmpty else { return }
+                                if case .search = router.top { router.replace(.search(q)) } else { router.go(.search(q)) }
+                            }
                     }
-                    .foregroundColor(on ? C.accent : C.muted)
-                    .frame(maxWidth: .infinity).padding(.top, 8).padding(.bottom, 4)
+                }
+                .padding(.horizontal, 12).frame(height: 36).background(C.surface2).clipShape(Capsule())
+                Button { router.go(.rewards) } label: {
+                    Ico(Ic.gift, 20, C.gold).frame(width: 36, height: 36).background(C.surface).clipShape(Circle())
+                        .overlay(Circle().stroke(onRewards ? C.gold : C.line, lineWidth: 1))
                 }.buttonStyle(.plain)
             }
+            .padding(.horizontal, 14).frame(height: 54)
+            Line()
+        }
+        .background(C.bg.opacity(0.96).ignoresSafeArea(edges: .top))
+    }
+}
+
+/// Ten "Phim" + "98" to mau chuyen sac.
+struct Brand: View {
+    var size: CGFloat
+    @EnvironmentObject var app: AppState
+    var body: some View {
+        let name = app.site?.siteName ?? "Phim98"
+        let digits = String(name.reversed().prefix { $0.isNumber }.reversed())
+        HStack(spacing: 0) {
+            Text(digits.isEmpty ? name : String(name.dropLast(digits.count))).font(.bv(size, .heavy)).kerning(-0.3).foregroundColor(C.text)
+            if !digits.isEmpty {
+                Text(digits).font(.bv(size, .heavy)).kerning(-0.3).foregroundColor(.clear)
+                    .overlay(C.gradH.mask(Text(digits).font(.bv(size, .heavy)).kerning(-0.3)))
+            }
+        }.lineLimit(1).fixedSize()
+    }
+}
+
+/// Thanh tab duoi (#tabs).
+struct TabBar: View {
+    let active: Int
+    @EnvironmentObject var router: Router
+    var body: some View {
+        let items: [(String, [String])] = [
+            (T.t("Trang chủ", "Home"), [Ic.HOME]),
+            (T.t("Hội viên", "Membership"), [Ic.SPARK2, "M19 2.5v3M17.5 4h3"]),
+            (T.t("Danh sách", "My list"), [Ic.BOOKMARK]),
+            (T.t("Tôi", "Me"), [Ic.USER_C, Ic.USER_B]),
+        ]
+        VStack(spacing: 0) {
+            Line()
+            HStack(spacing: 0) {
+                ForEach(0..<items.count, id: \.self) { i in
+                    let on = active == i
+                    VStack(spacing: 2) {
+                        TabIcon(paths: items[i].1, on: on)
+                        Text(items[i].0).font(.bv(11, on ? .bold : .medium)).foregroundColor(on ? C.text : C.muted).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onTap { router.toTab(i) }
+                }
+            }
+            .frame(height: 58)
         }
         .background(C.bg.opacity(0.97).ignoresSafeArea(edges: .bottom))
-        .overlay(alignment: .top) { Rectangle().fill(C.line.opacity(0.6)).frame(height: 0.5) }
     }
 }
 
 struct ToastView: View {
     let t: UIState.Toast
     var body: some View {
-        Text(t.text).font(.bv(14, .medium)).foregroundColor(.white).multilineTextAlignment(.center)
-            .padding(.horizontal, 16).padding(.vertical, 11)
-            .background(t.error ? Color(hex: 0x7A1F2B) : Color(hex: 0x2A2A38))
-            .clipShape(RoundedRectangle(cornerRadius: 12)).shadow(radius: 8).padding(.horizontal, 30)
-    }
-}
-
-struct ConfirmBox: View {
-    let c: UIState.Confirm
-    init(_ c: UIState.Confirm) { self.c = c }
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.6).ignoresSafeArea().onTapGesture { UIState.shared.confirm = nil }
-            VStack(alignment: .leading, spacing: 12) {
-                Text(c.title).font(.bv(18, .bold)).foregroundColor(C.text)
-                Text(c.text).font(.bv(14)).foregroundColor(C.muted)
-                HStack {
-                    Spacer()
-                    WBtn(T.t("Huỷ", "Cancel"), kind: .ghost, small: true) { UIState.shared.confirm = nil }
-                    WBtn(c.ok, kind: .primary, small: true) { UIState.shared.confirm = nil; c.action() }
-                }.padding(.top, 6)
-            }
-            .padding(20).frame(maxWidth: 400)
-            .background(C.surface).clipShape(RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(C.line, lineWidth: 1))
-            .padding(24)
-        }
+        Text(t.text).font(.bv(15, .medium)).foregroundColor(C.text).multilineTextAlignment(.center)
+            .padding(.horizontal, 18).padding(.vertical, 11)
+            .background(t.error ? Color(hex: 0x5A1F2C) : Color(hex: 0x2A2A38))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .frame(maxWidth: 360).padding(.horizontal, 16)
     }
 }
 

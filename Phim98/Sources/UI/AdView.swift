@@ -38,7 +38,7 @@ struct AdView: View {
                         .font(.bv(13.5)).foregroundColor(.white)
                         .padding(.horizontal, 14).padding(.vertical, 7).background(Color.black.opacity(0.6)).clipShape(Capsule())
                         Spacer()
-                        if !claiming { WBtn(T.t("Bỏ qua", "Skip"), small: true) { close(nil) } }
+                        if !claiming { WBtn(T.t("Bỏ qua", "Skip"), size: .sm) { close(nil) } }
                     }.padding(14)
                     Spacer()
                     if s.ad?.src != nil, let link = s.ad?.link, !link.isEmpty, let u = URL(string: link) {

@@ -39,6 +39,41 @@ jobs:
           zip -qry Phim98.ipa Payload
           ls -la Phim98.ipa
 
+      - name: Chup man hinh tren may ao (de so sanh voi Android)
+        if: success()
+        continue-on-error: true
+        run: |
+          set -x
+          xcodebuild -project Phim98.xcodeproj -scheme Phim98 -configuration Debug             -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -derivedDataPath simbuild             CODE_SIGNING_ALLOWED=NO build > sim-build.log 2>&1 || { tail -50 sim-build.log; exit 1; }
+          APP=simbuild/Build/Products/Debug-iphonesimulator/Phim98.app
+          UDID=$(xcrun simctl list devices available -j | jq -r "[.devices[][] | select(.name | test(\"^iPhone 1[5-7]( Pro)?$\"))][0].udid")
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
+          xcrun simctl install "$UDID" "$APP"
+          HOME_JSON=$(curl -s https://phim.au98.top/api/home)
+          SV=$(echo "$HOME_JSON" | jq -r ".shorts[0].id // .featured[0].id")
+          SW=$(echo "$HOME_JSON" | jq -r ".wide[0].id // empty")
+          EV=$(curl -s https://phim.au98.top/api/series/$SV | jq -r ".episodes[0].id")
+          EVL=$(curl -s https://phim.au98.top/api/series/$SV | jq -r "[.episodes[] | select(.access == null)][0].id // empty")
+          EW=""; [ -n "$SW" ] && EW=$(curl -s https://phim.au98.top/api/series/$SW | jq -r ".episodes[0].id")
+          mkdir -p shots
+          shot() {
+            xcrun simctl terminate "$UDID" top.au98.phim 2>/dev/null || true
+            xcrun simctl launch "$UDID" top.au98.phim -shot "$2" -lang vi >/dev/null
+            sleep ${3:-7}
+            xcrun simctl io "$UDID" screenshot "shots/$1.png" || true
+          }
+          shot 01-home home 9
+          shot 02-vip vip; shot 03-list list; shot 04-me me; shot 05-rewards rewards
+          shot 06-series-doc "series:$SV"
+          [ -n "$SW" ] && shot 07-series-ngang "series:$SW"
+          shot 08-ranking ranking; shot 09-newest newest; shot 10-movies movies; shot 11-shorts shorts; shot 12-search "search:a"
+          shot 13-login login; shot 14-register register; shot 15-sheet sheet; shot 16-settings settings; shot 17-help help; shot 18-lang lang
+          shot 19-player-doc "player:$SV:$EV" 10
+          [ -n "$EVL" ] && shot 20-player-khoa "player:$SV:$EVL" 8
+          [ -n "$EW" ] && shot 21-player-ngang "player:$SW:$EW" 10
+          ls -la shots; zip -qr shots.zip shots
+
       - name: Tom tat loi
         if: always()
         run: |
@@ -53,3 +88,4 @@ jobs:
           gh release view latest >/dev/null 2>&1 || gh release create latest --title "Phim98 iOS (ban moi nhat)" --notes "Tu dong build tu nhanh main. Tai Phim98.ipa roi cai bang Sideloadly." --prerelease
           gh release upload latest build-log.txt build-tail.txt --clobber
           if [ -f Phim98.ipa ]; then gh release upload latest Phim98.ipa --clobber; fi
+          if [ -f shots.zip ]; then gh release upload latest shots.zip --clobber; fi

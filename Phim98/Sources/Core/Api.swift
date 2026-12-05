@@ -127,6 +127,31 @@ enum Api {
         let d = try await request(method, path, body)
         return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
     }
+
+    // Ban luu tren may cua cac trang (hien ngay khi mo lai, ke ca khi mat mang) — giong rememberApi ben Android.
+    private static var cacheDir: URL {
+        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("api", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+    private static func cacheFile(_ path: String) -> URL {
+        var h: UInt64 = 1469598103934665603
+        for b in path.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        return cacheDir.appendingPathComponent(String(h, radix: 16) + ".json")
+    }
+    static func cached<R: Decodable>(_ path: String) -> R? {
+        guard let d = try? Data(contentsOf: cacheFile(path)) else { return nil }
+        return try? decoder.decode(R.self, from: d)
+    }
+    static func getCached<R: Decodable>(_ path: String) async throws -> R {
+        let d = try await request("GET", path)
+        let r = try decoder.decode(R.self, from: d)
+        try? d.write(to: cacheFile(path))
+        return r
+    }
+    static func clearCache() {
+        for f in (try? FileManager.default.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: nil)) ?? [] { try? FileManager.default.removeItem(at: f) }
+    }
 }
 
 /// Song ngu: chu tieng Viet va tieng Anh dat canh nhau ngay trong ma.
@@ -176,12 +201,17 @@ enum T {
         "Sai quá nhiều lần. Vui lòng thử lại sau 15 phút.": "Too many attempts. Try again in 15 minutes.",
         "Không đủ credit.": "Not enough credits.",
         "Bạn cần đăng nhập.": "Please sign in.",
+        "Bạn cần đăng nhập để nhận credit.": "Sign in to earn credits.",
         "Hôm nay bạn đã điểm danh rồi.": "You've already checked in today.",
         "Bạn đã xem hết lượt quảng cáo hôm nay. Quay lại vào ngày mai nhé!": "You've used all of today's ads. Come back tomorrow!",
         "Bạn chưa xem hết quảng cáo.": "You haven't finished the ad.",
+        "Tính năng quảng cáo đang tắt.": "Ads are turned off.",
+        "Hãy đăng nhập để mở khoá tập này.": "Sign in to unlock this episode.",
         "Tập này đã được mở.": "This episode is already unlocked.",
         "Không tìm thấy phim.": "Series not found.",
         "Không tìm thấy tập phim.": "Episode not found.",
+        "Chưa bật đăng nhập Google.": "Google sign-in is not enabled.",
+        "Đăng nhập Google không hợp lệ.": "Google sign-in failed.",
         "Mật khẩu không đúng.": "Wrong password.",
     ]
     static func err(_ msg: String) -> String { en ? (ERR[msg] ?? msg) : msg }

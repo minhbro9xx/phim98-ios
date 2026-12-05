@@ -21,6 +21,7 @@ struct Phim98App: App {
                 .tint(C.accent)
                 .onOpenURL { DeepLink.open($0) }
                 .task {
+                    ShotMode.apply()
                     await app.refresh()
                     await CrashReporter.sendPending()
                     Downloads.shared.load()

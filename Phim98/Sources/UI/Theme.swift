@@ -14,7 +14,7 @@ enum C {
     static let ok = Color(hex: 0x37D39A)
     static let grad = LinearGradient(colors: [accent, accent2], startPoint: .topLeading, endPoint: .bottomTrailing)
     static let gradH = LinearGradient(colors: [accent, accent2], startPoint: .leading, endPoint: .trailing)
-    static let goldGrad = LinearGradient(colors: [Color(hex: 0xFFE29A), gold, Color(hex: 0xE0A526)], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let goldGrad = LinearGradient(colors: [Color(hex: 0xF8D776), Color(hex: 0xE7A93B)], startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
 extension Color {

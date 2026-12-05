@@ -1,183 +1,301 @@
 import SwiftUI
 
-// MARK: - Hoi vien (VIP)
+// Giong AccountScreens.kt ben Android: Hoi vien, Nhan thuong, Danh sach, Toi, hop thoai trang Toi, Lich su credit.
+
+private func unitWord(_ u: String) -> String {
+    switch u { case "day": return T.t("ngày", "day"); case "week": return T.t("tuần", "week"); case "year": return T.t("năm", "year"); default: return T.t("tháng", "month") }
+}
+private func unitName(_ p: Plan) -> String {
+    switch p.unit { case "day": return T.t("Hàng ngày", "Daily"); case "week": return T.t("Hàng tuần", "Weekly"); case "year": return T.t("Hàng năm", "Yearly"); default: return T.t("Hàng tháng", "Monthly") }
+}
+
+// MARK: - Hoi vien (.sub-page)
 
 struct VipView: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var ui: UIState
     @State private var sel: String? = nil
-    @State private var busy = false
 
     var body: some View {
-        let plans = app.site?.vipPlans ?? []
-        let cur = plans.first { $0.id == sel } ?? plans.first { $0.unit == "year" } ?? plans.first
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(T.t("Hội viên \(app.site?.siteName ?? "Phim98")", "\(app.site?.siteName ?? "Phim98") VIP")).font(.bv(24, .heavy)).foregroundColor(C.text)
-                    if app.isVip, let u = app.user {
-                        Text(T.t("Bạn đang là VIP đến \(T.date(u.vipUntil))", "You're VIP until \(T.date(u.vipUntil))")).font(.bv(14, .semibold)).foregroundColor(C.gold)
-                    } else {
-                        Text(T.t("Xem toàn bộ phim, không quảng cáo.", "Watch everything, no ads.")).font(.bv(14)).foregroundColor(C.muted)
+        let site = app.site
+        let u = app.user
+        let plans = (site?.vipPlans ?? []).filter { $0.credits > 0 }
+        let selId = sel ?? (plans.first { $0.unit == "week" } ?? plans.first)?.id
+        let maxDay = plans.map { $0.days > 0 ? Double($0.credits) / Double($0.days) : 0 }.max() ?? 0
+        let mult = site?.vipCheckinMultiplier ?? 2
+        ZStack(alignment: .bottom) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(T.t("Xem không giới hạn", "Watch without limits")).font(.bv(30, .heavy)).foregroundColor(C.text)
+                        Text(u?.vip == true ? T.t("Đang là hội viên · hết hạn \(T.date(u!.vipUntil))", "Member · expires \(T.date(u!.vipUntil))")
+                             : T.t("Mọi tập phim. Không chờ đợi. Không quảng cáo.", "Every episode. No waiting. No ads."))
+                            .font(.bv(15)).foregroundColor(C.muted).lineSpacing(4).padding(.top, 6).padding(.bottom, 16)
+                        ForEach(plans) { p in
+                            let save = maxDay > 0 && p.days > 0 ? Int(((1 - Double(p.credits) / Double(p.days) / maxDay) * 100).rounded()) : 0
+                            PlanCard(p: p, on: p.id == selId, note: save >= 5 ? T.t("Tiết kiệm \(save)%", "Save \(save)%") : T.t("Gia hạn khi hết hạn", "Renew when it ends"))
+                                .onTap { sel = p.id }
+                                .padding(.bottom, 12)
+                        }
+                    }
+                    .padding(16).padding(.top, 8).padding(.bottom, 6 - 16 + 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(LinearGradient(colors: [Color(hex: 0x17171F), Color(hex: 0x101016)], startPoint: .top, endPoint: .bottom))
+                    .clipShape(UnevenRounded(bottom: 26))
+                    VStack(alignment: .leading, spacing: 16) {
+                        Feat(hot: true, text: T.t("Mở khoá mọi tập của mọi phim", "Unlock every episode of every title"))
+                        Feat(hot: false, text: T.t("Không cần xem quảng cáo để mở tập", "No ads needed to unlock episodes"))
+                        Feat(hot: false, text: T.t("Phim mới cập nhật mỗi tuần", "New titles every week"))
+                        Feat(hot: false, text: T.t("Điểm danh nhận x\(mult) credit", "x\(mult) credits from check-in"))
+                        Feat(hot: false, text: T.t("Phụ đề cho mọi phim", "Subtitles for every title"))
+                    }.padding(.horizontal, 16).padding(.vertical, 18)
+                    if plans.isEmpty {
+                        EmptyState(text: T.t("Hãy nhận credit miễn phí mỗi ngày.", "Earn free credits every day."), btn: T.t("Nhận thưởng", "Rewards")) { Router.shared.go(.rewards) }
                     }
                 }
-                ForEach(plans) { p in
-                    PlanCard(p: p, on: p.id == cur?.id).onTap { sel = p.id }
-                }
-                WCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Feat(T.t("Mở khoá toàn bộ tập phim", "Unlock every episode"))
-                        Feat(T.t("Không quảng cáo", "No ads"))
-                        Feat(T.t("Điểm danh nhận x\(app.site?.vipCheckinMultiplier ?? 2) credit", "x\(app.site?.vipCheckinMultiplier ?? 2) check-in credits"))
-                        Feat(T.t("Tải phim xem offline", "Download to watch offline"))
-                    }
-                }
-                Text(T.t("Credit nhận miễn phí bằng điểm danh mỗi ngày và xem quảng cáo.", "Credits are free: daily check-in and ads."))
-                    .font(.bv(12.5)).foregroundColor(C.muted)
-                WBtn(T.t("Nhận credit miễn phí", "Earn free credits"), icon: "gift") { Router.shared.go(.rewards) }
+                .padding(.bottom, 140)
             }
-            .padding(16).padding(.bottom, 90)
-        }
-        .safeAreaInset(edge: .bottom) {
-            if let p = cur {
-                VStack(spacing: 4) {
-                    WBtn(T.t("Đổi \(CR) \(T.num(p.credits)) credit", "Use \(CR) \(T.num(p.credits)) credits"), kind: .white, full: true, enabled: !busy) { buy(p) }
-                    Text(T.t("Bạn có \(CR) \(T.num(app.credits))", "You have \(CR) \(T.num(app.credits))")).font(.bv(12)).foregroundColor(C.muted)
-                }.padding(.horizontal, 16).padding(.vertical, 10).background(C.bg.opacity(0.96))
+            if let p = plans.first(where: { $0.id == selId }) {
+                VStack(spacing: 0) {
+                    Text(T.t("Đổi \(CR) \(T.num(p.credits)) credit", "Use \(CR) \(T.num(p.credits)) credits")).font(.bv(18, .heavy)).foregroundColor(Color(hex: 0x111111))
+                        .frame(maxWidth: .infinity).frame(height: 56)
+                        .background(LinearGradient(colors: [Color(hex: 0xF7F7F9), Color(hex: 0xC9CAD2), Color(hex: 0xF2F2F5)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .clipShape(Capsule())
+                        .onTap { buy(p) }
+                    Text(T.t("Nhận credit miễn phí ở mục Nhận thưởng.", "Earn free credits in Rewards.")).font(.bv(12.5)).foregroundColor(C.muted).padding(.top, 8)
+                }
+                .padding(.horizontal, 16).padding(.top, 22).padding(.bottom, 10)
+                .background(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: C.bg.opacity(0.92), location: 0.3), .init(color: C.bg, location: 1)], startPoint: .top, endPoint: .bottom))
             }
         }
+        .task { if app.user != nil { await app.refresh() } }
     }
 
     private func buy(_ p: Plan) {
         guard app.loggedIn else { ui.loginSheet = true; return }
-        ui.ask(T.t("Đổi credit lấy VIP?", "Use credits for VIP?"),
-               T.t("Dùng \(T.num(p.credits)) credit để mua gói \(p.name) (\(T.unit(p.unit, p.count))).", "Spend \(T.num(p.credits)) credits on \(p.name) (\(T.unit(p.unit, p.count))))."),
+        let nm = p.name.trimmingCharacters(in: .whitespaces).isEmpty ? unitName(p) : p.name
+        ui.ask(T.t("Đổi credit lấy VIP", "Use credits for VIP"),
+               T.t("Dùng \(T.num(p.credits)) credit để mua \(nm)? Bạn đang có \(T.num(app.credits)) credit.",
+                   "Use \(T.num(p.credits)) credits for the \(unitName(p)) plan? You have \(T.num(app.credits)) credits."),
                T.t("Đổi ngay", "Confirm")) {
-            busy = true
             Task {
                 do {
                     let r: VipResult = try await Api.post("/api/vip/buy", ["plan_id": p.id])
                     app.credits = r.credits
-                    await app.refresh(); app.version += 1
-                    toast(T.t("Đã lên VIP đến \(T.date(r.vipUntil))", "VIP until \(T.date(r.vipUntil))"))
+                    if var u = app.user { u.vip = true; u.vipUntil = r.vipUntil; u.credits = r.credits; app.user = u }
+                    app.version += 1
+                    toast(T.t("Đã kích hoạt VIP!", "VIP activated!"))
+                    await app.refresh()
                 } catch let e as ApiError where e.status == 402 {
-                    ui.ask(T.t("Không đủ credit", "Not enough credits"), T.t("Nhận thêm credit miễn phí bằng điểm danh và xem quảng cáo.", "Earn free credits with daily check-in and ads."), T.t("Nhận credit", "Earn credits")) { Router.shared.go(.rewards) }
+                    ui.ask(T.t("Không đủ credit", "Not enough credits"), T.t("Nhận thêm credit miễn phí bằng điểm danh và xem quảng cáo.", "Earn free credits with daily check-in and ads."),
+                           T.t("Nhận credit", "Earn credits")) { Router.shared.go(.rewards) }
                 } catch { toastErr(error) }
-                busy = false
             }
         }
+    }
+}
+
+/// Chi bo tron 2 goc duoi.
+struct UnevenRounded: Shape {
+    var bottom: CGFloat
+    func path(in r: CGRect) -> Path {
+        let b = min(bottom, r.height / 2, r.width / 2)
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - b))
+        p.addQuadCurve(to: CGPoint(x: r.maxX - b, y: r.maxY), control: CGPoint(x: r.maxX, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX + b, y: r.maxY))
+        p.addQuadCurve(to: CGPoint(x: r.minX, y: r.maxY - b), control: CGPoint(x: r.minX, y: r.maxY))
+        p.closeSubpath()
+        return p
     }
 }
 
 private struct PlanCard: View {
     let p: Plan
     let on: Bool
+    let note: String
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(p.name).font(.bv(17, .bold)).foregroundColor(C.text)
-                    if p.unit == "year" { Tag(text: T.t("TIẾT KIỆM", "BEST VALUE"), color: C.gold) }
-                }
-                Text("≈ \(T.vnd(p.vnd)) / \(T.unit(p.unit, p.count).lowercased())").font(.bv(13)).foregroundColor(C.muted)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text((T.en || p.name.trimmingCharacters(in: .whitespaces).isEmpty ? unitName(p) : p.name).uppercased())
+                    .font(.bv(12.5, .bold)).kerning(2.2).foregroundColor(Color(hex: 0xC9C7D6))
+                HStack(alignment: .lastTextBaseline, spacing: 4) {
+                    Text("\(CR) \(T.num(p.credits))").font(.bv(on ? 30 : 26, .heavy)).foregroundColor(C.text)
+                    Text(" /" + (p.count > 1 ? "\(p.count) " : "") + unitWord(p.unit)).font(.bv(14)).foregroundColor(C.muted)
+                }.padding(.vertical, 4)
+                Text("≈ \(T.vnd(p.vnd)) · \(note)").font(.bv(13)).foregroundColor(C.muted)
             }
-            Spacer()
-            HStack(spacing: 4) { Coin(size: 18); Text(T.num(p.credits)).font(.bv(20, .heavy)).foregroundColor(C.gold) }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(on ? T.t("Đã chọn", "Selected") : T.t("Chọn", "Choose")).font(.bv(14, .bold)).foregroundColor(on ? Color(hex: 0x111111) : C.text)
+                .padding(.horizontal, 16).padding(.vertical, 9)
+                .background(on ? Color.white : Color.clear).clipShape(Capsule())
+                .overlay(Capsule().stroke(on ? Color.clear : Color.white.opacity(0.45), lineWidth: 1))
+                .padding(.leading, 10)
         }
-        .padding(16)
-        .background(on ? C.gold.opacity(0.10) : C.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(on ? C.gold : C.line, lineWidth: on ? 1.5 : 1))
+        .padding(.horizontal, 18).padding(.vertical, 16)
+        .background(
+            ZStack {
+                on ? Color(hex: 0x121219) : Color(hex: 0x0D0D12)
+                if on {
+                    GeometryReader { g in
+                        RadialGradient(colors: [Color(hex: 0xFF4D6D, alpha: 0.25), .clear], center: .bottomLeading, startRadius: 0, endRadius: g.size.width * 0.7)
+                        RadialGradient(colors: [Color(hex: 0x50A0FF, alpha: 0.2), .clear], center: .topTrailing, startRadius: 0, endRadius: g.size.width * 0.7)
+                    }
+                }
+            }
+        )
+        .clipShape(shape)
+        .overlay(shape.stroke(Color.white.opacity(on ? 0.32 : 0.12), lineWidth: 1))
     }
 }
 
 private struct Feat: View {
-    let t: String
-    init(_ t: String) { self.t = t }
+    let hot: Bool
+    let text: String
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "checkmark.circle.fill").foregroundColor(C.gold)
-            Text(t).font(.bv(14.5)).foregroundColor(C.text)
+        HStack(spacing: 12) {
+            Ico(hot ? Ic.crown : Ic.check, 15, hot ? .white : C.muted).frame(width: 26, height: 26).background(hot ? C.accent : C.surface2).clipShape(Circle())
+            Text(text).font(.bv(hot ? 16 : 15, hot ? .bold : .regular)).foregroundColor(hot ? C.text : Color(hex: 0xC9C7D6))
         }
     }
 }
 
-// MARK: - Nhan thuong
+// MARK: - Nhan thuong (.rewards)
 
 struct RewardsView: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var ui: UIState
-    @StateObject private var l = Loader<Tasks> { try await Api.get("/api/me/tasks") }
+    @StateObject private var l = Loader<Tasks>.api("/api/me/tasks")
     @State private var showAd = false
     @State private var busy = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            PageTitle(title: T.t("Nhận thưởng", "Rewards"))
-            ScrollView {
-                LoadView(loader: l) { t in content(t) }
-            }.refreshable { await l.load(silent: true) }
+        LoadBox(l: l, skeleton: { SkelList() }) { d in
+            ScrollView { content(d).padding(16).padding(.bottom, 16) }
+                .refreshable { await l.load() }
         }
-        .task(id: app.version) { await l.load(silent: l.value != nil) }
+        .task(id: app.version) { await l.load() }
         .fullScreenCover(isPresented: $showAd) {
-            AdView(purpose: "credit", episodeId: nil) { _ in showAd = false; Task { await l.load(silent: true) } }
+            AdView(purpose: "credit", episodeId: nil) { r in showAd = false; if r != nil { Task { await l.load() } } }
+                .environmentObject(app)
         }
     }
 
-    @ViewBuilder private func content(_ t: Tasks) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(T.t("Số dư của bạn", "Your balance")).font(.bv(13)).foregroundColor(.white.opacity(0.8))
-                    HStack(spacing: 6) { Coin(size: 26); Text(T.num(app.credits)).font(.bv(30, .heavy)).foregroundColor(.white) }
-                }
-                Spacer()
-                WBtn(T.t("Lịch sử", "History"), kind: .ghost, small: true) { if app.loggedIn { Router.shared.go(.ledger) } else { ui.loginSheet = true } }
-            }
-            .padding(18).background(C.grad).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-
-            WCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text(T.t("Điểm danh 7 ngày", "7-day check-in")).font(.bv(17, .bold)).foregroundColor(C.text)
-                        Spacer()
-                        if t.vipMult > 1 { Tag(text: "VIP x\(t.vipMult)", color: C.gold) }
+    @ViewBuilder private func content(_ d: Tasks) -> some View {
+        let movies = Route.browse(title: T.t("Phim ngang 16:9", "16:9 movies"), orientation: "horizontal")
+        let mult = app.site?.vipCheckinMultiplier ?? 2
+        VStack(alignment: .leading, spacing: 16) {
+            // iOS khong co nut Back cung
+            Button { Router.shared.back() } label: { Ico(Ic.back, 20).frame(width: 34, height: 30, alignment: .leading).contentShape(Rectangle()) }
+                .buttonStyle(.plain).padding(.bottom, -8)
+            // So du
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(T.t("Số dư của tôi", "My balance")).font(.bv(13.5)).foregroundColor(Color(hex: 0xE9D9C0))
+                    Text(T.num(d.credits)).font(.bv(34, .heavy)).foregroundColor(C.text)
+                    if app.loggedIn {
+                        Text(T.t("Lịch sử credit ›", "Credit history ›")).font(.bv(13.5, .semibold)).foregroundColor(C.gold).onTap { Router.shared.go(.ledger) }
+                    } else if d.guest && d.credits > 0 {
+                        Text(T.t("Đăng ký để giữ credit trên mọi thiết bị", "Sign up to keep credits on every device")).font(.bv(13.5, .semibold)).foregroundColor(C.gold)
+                    } else {
+                        Text(T.t("Credit dùng để mở khoá tập phim", "Credits unlock episodes")).font(.bv(13.5, .semibold)).foregroundColor(C.gold)
                     }
-                    HStack(spacing: 6) {
-                        ForEach(Array(t.days.enumerated()), id: \.offset) { i, c in
-                            let done = i < t.done || (t.checkedIn && i == t.index)
-                            let today = i == t.index
-                            VStack(spacing: 4) {
-                                Text("+\(c)").font(.bv(13, .bold)).foregroundColor(done ? .white : C.gold)
-                                Text(T.t("N\(i + 1)", "D\(i + 1)")).font(.bv(10.5)).foregroundColor(done ? .white.opacity(0.85) : C.muted)
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 56)
-                            .background(done ? AnyView(C.gradH) : AnyView(C.surface2))
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(today && !t.checkedIn ? C.gold : .clear, lineWidth: 1.5))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                ZStack {
+                    Coin(size: 30).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).offset(y: -6)
+                    Coin(size: 62).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).offset(x: -6)
+                    Coin(size: 24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                }.frame(width: 96, height: 80)
+            }
+            .padding(20)
+            .background(LinearGradient(colors: [Color(hex: 0x4A2A10), Color(hex: 0x2A1630), Color(hex: 0x1B1626)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(C.gold.opacity(0.25), lineWidth: 1))
+
+            // Diem danh 7 ngay
+            WCard {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(T.t("Điểm danh 7 ngày", "7-day check-in")).font(.bv(17, .bold)).foregroundColor(C.text)
+                        Text(d.streak > 0 ? T.t("Đã điểm danh liên tiếp \(d.streak) ngày", "\(d.streak)-day streak") : T.t("Điểm danh mỗi ngày, ngày càng nhiều credit", "Check in daily for growing rewards"))
+                            .font(.bv(13.5)).foregroundColor(C.muted)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    Ico(Ic.cal, 24, C.gold)
+                }
+                HStack(spacing: 6) {
+                    ForEach(Array(d.days.enumerated()), id: \.offset) { i, amt in
+                        let done = i < d.done
+                        let today = i == d.index && !d.checkedIn
+                        let last = i == d.days.count - 1
+                        VStack(spacing: 0) {
+                            Text(T.t("Ngày \(i + 1)", "Day \(i + 1)")).font(.bv(10)).foregroundColor(C.muted).lineLimit(1).minimumScaleFactor(0.8)
+                            ZStack {
+                                if done { Ico(Ic.check3, 14, .white).frame(width: 24, height: 24).background(C.ok).clipShape(Circle()) }
+                                else { Coin(size: last ? 32 : 24) }
+                            }.frame(height: 36)
+                            Text("+\(T.num(amt))").font(.bv(12.5, .bold)).foregroundColor(C.text)
+                        }
+                        .frame(maxWidth: .infinity).padding(.vertical, 8)
+                        .background(last ? AnyView(LinearGradient(colors: [C.accent.opacity(0.28), C.accent.opacity(0.08)], startPoint: .top, endPoint: .bottom)) : AnyView(C.surface2))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(today ? C.gold : C.line, lineWidth: 1))
+                        .opacity(done ? 0.55 : 1)
+                    }
+                }.padding(.vertical, 16)
+                if d.canEarn {
+                    WBtn(d.checkedIn ? T.t("✓ Đã điểm danh hôm nay", "✓ Checked in today") : T.t("Điểm danh ngay +\(T.num(d.checkinCredits))", "Check in now +\(T.num(d.checkinCredits))"),
+                         kind: d.checkedIn ? .normal : .primary, size: .xl, full: true, enabled: !d.checkedIn && !busy) { checkin() }
+                } else {
+                    WBtn(T.t("Đăng nhập để điểm danh", "Sign in to check in"), kind: .primary, size: .xl, full: true) { ui.loginSheet = true }
+                }
+            }
+
+            // Doi credit lay tap phim
+            HStack(spacing: 0) {
+                Coin(size: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(T.t("Đổi credit lấy tập phim", "Spend credits on episodes")).font(.bv(16, .bold)).foregroundColor(C.text)
+                    Text(T.t("Mỗi tập khoá chỉ từ \(CR) \(app.site?.defaultEpPrice ?? 10) credit · bấm “Mở khoá” ngay trong trang xem",
+                             "Locked episodes from \(CR) \(app.site?.defaultEpPrice ?? 10) credits · tap “Unlock” on the watch page")).font(.bv(13.5)).foregroundColor(C.muted)
+                }.padding(.horizontal, 14).frame(maxWidth: .infinity, alignment: .leading)
+                WBtn(T.t("Xem phim", "Browse"), kind: .primary, size: .sm) { Router.shared.go(movies) }
+            }
+            .padding(18)
+            .background(LinearGradient(colors: [C.gold.opacity(0.12), C.surface], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(C.gold.opacity(0.3), lineWidth: 1))
+            .onTap { Router.shared.go(movies) }
+
+            Text(T.t("Cách nhận credit miễn phí", "Ways to earn free credits")).font(.bv(17, .bold)).foregroundColor(C.text).padding(.top, 6)
+            WCard(h: 16, v: 4) {
+                if d.guest {
+                    EarnRow(icon: Ic.user, tint: C.accent, title: T.t("Đăng ký tài khoản", "Create an account"),
+                            sub: T.t("Tặng ngay +\(T.num(d.signupBonus)) · giữ credit, lịch sử trên mọi máy", "Get +\(T.num(d.signupBonus)) now · keep credits & history everywhere"), coin: false) {
+                        WBtn(T.t("Đăng ký", "Sign up"), kind: .primary, size: .sm) { Router.shared.go(.login(register: true)) }
+                    }
+                }
+                if let a = d.ads, a.enabled {
+                    if d.guest { Line() }
+                    EarnRow(icon: Ic.tv, tint: C.accent, title: T.t("Xem quảng cáo (\(d.adsLimit - d.adsLeft)/\(d.adsLimit))", "Watch ads (\(d.adsLimit - d.adsLeft)/\(d.adsLimit))"),
+                            sub: T.t("+\(T.num(a.rewardCredits)) mỗi lượt", "+\(T.num(a.rewardCredits)) each"), coin: true) {
+                        if d.canEarn {
+                            WBtn(d.adsLeft > 0 ? T.t("Xem", "Watch") : T.t("Hết lượt", "None left"), kind: .primary, size: .sm, enabled: d.adsLeft > 0) { showAd = true }
+                        } else {
+                            WBtn(T.t("Đăng nhập", "Sign in"), size: .sm) { ui.loginSheet = true }
                         }
                     }
-                    WBtn(t.checkedIn ? T.t("Hôm nay đã điểm danh", "Checked in today") : T.t("Điểm danh nhận +\(t.checkinCredits)", "Check in for +\(t.checkinCredits)"),
-                         kind: .primary, full: true, enabled: !t.checkedIn && !busy && t.canEarn) { checkin() }
+                }
+                if d.guest || d.ads?.enabled == true { Line() }
+                EarnRow(icon: Ic.crown, tint: C.gold, title: T.t("Hội viên VIP", "VIP membership"),
+                        sub: T.t("Điểm danh x\(mult) credit, xem tất cả phim", "x\(mult) check-in credits, watch everything"), coin: false) {
+                    WBtn(T.t("Xem gói", "See plans"), kind: .gold, size: .sm) { Router.shared.toTab(1) }
                 }
             }
-
-            WCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(T.t("Nhiệm vụ", "Tasks")).font(.bv(17, .bold)).foregroundColor(C.text)
-                    if let a = t.ads, a.enabled {
-                        EarnRow(icon: "play.rectangle.fill", title: T.t("Xem quảng cáo", "Watch an ad"),
-                                sub: T.t("Còn \(t.adsLeft)/\(t.adsLimit) lượt hôm nay", "\(t.adsLeft)/\(t.adsLimit) left today"), reward: "+\(a.rewardCredits)",
-                                btn: T.t("Xem", "Watch"), enabled: t.adsLeft > 0 && t.canEarn) { showAd = true }
-                    }
-                    if !app.loggedIn {
-                        EarnRow(icon: "person.badge.plus", title: T.t("Đăng ký tài khoản", "Create an account"),
-                                sub: T.t("Tặng \(t.signupBonus) credit, giữ credit khi đổi máy", "Get \(t.signupBonus) credits, keep them across devices"), reward: nil,
-                                btn: T.t("Đăng ký", "Sign up"), enabled: true) { Router.shared.go(.login(register: true)) }
-                    }
-                }
-            }
-        }.padding(16).padding(.bottom, 20)
+        }
     }
 
     private func checkin() {
@@ -186,386 +304,503 @@ struct RewardsView: View {
             do {
                 let r: CheckinResult = try await Api.post("/api/checkin")
                 app.credits = r.credits
-                toast(T.t("+\(r.amount) credit điểm danh", "+\(r.amount) check-in credits"))
-                await l.load(silent: true)
+                toast(T.t("Điểm danh ngày \(r.day): +\(r.amount) credit", "Day \(r.day) check-in: +\(r.amount) credits"))
+                await l.load()
             } catch { toastErr(error) }
             busy = false
         }
     }
 }
 
-private struct EarnRow: View {
-    let icon: String
+private struct EarnRow<A: View>: View {
+    let icon: IconDef
+    let tint: Color
     let title: String
     let sub: String
-    let reward: String?
-    let btn: String
-    let enabled: Bool
-    let action: () -> Void
+    let coin: Bool
+    @ViewBuilder let action: () -> A
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 18)).foregroundColor(C.accent).frame(width: 40, height: 40).background(C.accent.opacity(0.14)).clipShape(Circle())
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(title).font(.bv(15, .semibold)).foregroundColor(C.text)
-                    if let reward { HStack(spacing: 2) { Coin(size: 14); Text(reward).font(.bv(13, .bold)).foregroundColor(C.gold) } }
+        HStack(spacing: 0) {
+            Ico(icon, 20, tint).frame(width: 44, height: 44).background(C.surface2).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.bv(15.5, .bold)).foregroundColor(C.text)
+                HStack(spacing: 4) {
+                    if coin { Coin(size: 15) }
+                    Text(sub).font(.bv(13)).foregroundColor(C.muted)
                 }
-                Text(sub).font(.bv(12.5)).foregroundColor(C.muted)
-            }
-            Spacer()
-            WBtn(btn, kind: .primary, small: true, enabled: enabled, action: action)
+            }.padding(.horizontal, 14).frame(maxWidth: .infinity, alignment: .leading)
+            action()
         }
+        .padding(.vertical, 14)
     }
 }
 
-// MARK: - Danh sach (lich su, da tai, yeu thich)
+// MARK: - Danh sach (.mylist)
 
-struct LibraryView: View {
+struct ListView: View {
     @EnvironmentObject var app: AppState
-    @EnvironmentObject var router: Router
     @EnvironmentObject var ui: UIState
     @ObservedObject private var dl = Downloads.shared
-    @StateObject private var l = Loader<Library> { try await Api.get("/api/library") }
+    @StateObject private var l = Loader<Library>.api("/api/library")
 
     var body: some View {
-        GeometryReader { geo in
+        LoadBox(l: l, skeleton: { SkelList() }) { lib in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    LoadView(loader: l) { lib in
-                        VStack(alignment: .leading, spacing: 0) {
-                            if !lib.history.isEmpty {
-                                HStack {
-                                    SectionHead(title: T.t("Đang xem", "Watching"))
-                                    Button(T.t("Xoá", "Clear")) {
-                                        ui.ask(T.t("Xoá lịch sử xem?", "Clear watch history?"), T.t("Danh sách đang xem sẽ trống.", "Your watching list will be emptied."), T.t("Xoá", "Clear")) {
-                                            Task { _ = try? await Api.request("POST", "/api/history/clear"); await l.load(silent: true) }
-                                        }
-                                    }.font(.bv(13)).foregroundColor(C.muted).padding(.top, 14)
-                                }
-                                ForEach(lib.history) { s in
-                                    HStack(spacing: 12) {
-                                        Cover(series: s, width: 200).frame(width: 60, height: 84).clipShape(RoundedRectangle(cornerRadius: 9))
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text(s.title).font(.bv(15, .semibold)).foregroundColor(C.text).lineLimit(1)
-                                            if let n = s.epNumber { Text(T.t("Đang xem tập \(n)/\(s.epCount)", "Watching EP. \(n)/\(s.epCount)")).font(.bv(12.5)).foregroundColor(C.muted) }
-                                        }
-                                        Spacer()
-                                        Image(systemName: "play.circle.fill").font(.system(size: 28)).foregroundColor(C.accent)
+                    SectionHead(title: T.t("Lịch sử xem", "Watch history"), top: 16, right: {
+                        if !lib.history.isEmpty {
+                            HStack(spacing: 5) {
+                                Ico(Ic.trash, 16, C.muted)
+                                Text(T.t("Xoá", "Clear")).font(.bv(13.5, .semibold)).foregroundColor(C.muted)
+                            }
+                            .padding(6)
+                            .onTap {
+                                ui.ask(T.t("Xoá lịch sử xem?", "Clear watch history?"),
+                                       T.t("Danh sách phim đã xem và vị trí đang xem dở sẽ bị xoá.", "Your watched titles and resume positions will be removed."), T.t("Xoá", "Clear")) {
+                                    Task {
+                                        do { _ = try await Api.request("POST", "/api/history/clear"); Api.clearCache(); await l.load() } catch { toastErr(error) }
                                     }
-                                    .padding(.vertical, 6)
-                                    .onTap { if let ep = s.episodeId { router.go(.player(seriesId: s.id, epId: ep)) } else { router.go(.series(s.id)) } }
                                 }
-                            }
-                            if !dl.items.isEmpty {
-                                SectionHead(title: T.t("Đã tải về", "Downloaded"), more: T.t("Quản lý", "Manage")) { router.go(.downloads) }
-                                Text(T.t("\(dl.items.count) tập · xem được khi không có mạng", "\(dl.items.count) episodes · play offline")).font(.bv(13)).foregroundColor(C.muted)
-                            }
-                            SectionHead(title: T.t("Yêu thích", "Favorites"))
-                            if lib.favorites.isEmpty {
-                                EmptyState(icon: "bookmark", title: T.t("Danh sách trống", "Your list is empty"),
-                                           text: T.t("Bấm ♡ Yêu thích ở trang phim để lưu lại.", "Tap ♡ Save on a series to keep it here."),
-                                           btn: T.t("Khám phá phim", "Explore")) { router.toTab(0) }
-                            } else {
-                                PGrid(items: lib.favorites, cols: gridCols(geo.size.width, base: 3)) { _, s in Poster(s: s).onTap { router.go(.series(s.id)) } }
                             }
                         }
+                    })
+                    if lib.history.isEmpty {
+                        Text(T.t("Chưa xem phim nào.", "Nothing watched yet.")).font(.bv(15)).foregroundColor(C.muted).padding(.top, 2).padding(.bottom, 10)
                     }
-                }.padding(.horizontal, 16).padding(.bottom, 24)
-            }.refreshable { await l.load(silent: true) }
+                    ForEach(lib.history) { s in HistoryRow(s: s) }
+
+                    if !dl.items.isEmpty || !dl.active.isEmpty {
+                        SectionHead(T.t("Đã tải về", "Downloads"))
+                        DownloadsList()
+                    }
+
+                    SectionHead(T.t("Danh sách của tôi", "My list"))
+                    if lib.favorites.isEmpty {
+                        EmptyState(icon: Ic.bookmark, title: T.t("Danh sách trống", "Your list is empty"),
+                                   text: T.t("Bấm \"♡ Yêu thích\" ở trang phim để lưu phim xem sau.", "Tap \"♡ Favorite\" on a title to save it for later."),
+                                   btn: T.t("Khám phá phim", "Explore titles")) { Router.shared.toTab(0) }
+                    } else {
+                        RowsGrid(items: lib.favorites, cols: 3) { _, s in Poster(s: s) }
+                    }
+                }
+                .padding(.horizontal, 16).padding(.bottom, 24)
+            }
+            .refreshable { await l.load() }
         }
-        .task(id: app.version) { await l.load(silent: l.value != nil) }
+        .task(id: app.version) { await l.load() }
     }
 }
 
-struct DownloadsView: View {
+private struct HistoryRow: View {
+    let s: Series
+    var body: some View {
+        let d = s.duration ?? 0
+        HStack(spacing: 0) {
+            Cover(series: s).frame(width: 64, height: 86).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 0) {
+                Text(s.title).font(.bv(15, .bold)).foregroundColor(C.text).lineLimit(2)
+                Text(T.ep(s.epNumber ?? 1) + (d > 0 ? " · \(T.time(s.position ?? 0)) / \(T.time(d))" : "")).font(.bv(12.5)).foregroundColor(C.muted)
+                ProgressLine(p: d > 0 ? (s.position ?? 0) / d : 0).padding(.top, 8)
+            }.padding(.horizontal, 12).frame(maxWidth: .infinity, alignment: .leading)
+            Ico(Ic.play, 15, C.text).frame(width: 36, height: 36).background(C.surface2).clipShape(Circle())
+        }
+        .padding(.vertical, 7)
+        .onTap {
+            if let ep = s.episodeId { Router.shared.go(.player(seriesId: s.id, epId: ep)) } else { Router.shared.go(.series(s.id)) }
+        }
+    }
+}
+
+/// Thanh tien do 3pt bo tron.
+struct ProgressLine: View {
+    let p: Double
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(C.surface2)
+                Capsule().fill(C.gradH).frame(width: g.size.width * min(1, max(0, p)))
+            }
+        }.frame(height: 3)
+    }
+}
+
+private struct DownloadsList: View {
     @ObservedObject private var dl = Downloads.shared
-    @EnvironmentObject var router: Router
     @EnvironmentObject var ui: UIState
     var body: some View {
-        VStack(spacing: 0) {
-            PageTitle(title: T.t("Phim đã tải", "Downloads"), sub: dl.sizeText)
-            if dl.items.isEmpty && dl.active.isEmpty {
-                EmptyState(icon: "arrow.down.circle", title: T.t("Chưa tải phim nào", "No downloads yet"), text: T.t("Mở trang phim rồi bấm \"Tải các tập mở\".", "Open a series and tap \"Download open\"."))
-                Spacer()
-            } else {
-                List {
-                    ForEach(dl.active.sorted(by: { $0.key < $1.key }), id: \.key) { id, p in
-                        HStack {
-                            Text(dl.titles[id] ?? "…").font(.bv(14)).foregroundColor(C.text)
-                            Spacer()
-                            ProgressView(value: p).frame(width: 90).tint(C.accent)
-                        }.listRowBackground(C.surface)
-                    }
-                    ForEach(dl.items) { m in
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(m.seriesTitle).font(.bv(15, .semibold)).foregroundColor(C.text)
-                                Text(T.ep(m.number)).font(.bv(12.5)).foregroundColor(C.muted)
-                            }
-                            Spacer()
-                            Image(systemName: "play.circle.fill").font(.system(size: 26)).foregroundColor(C.accent)
+        ForEach(dl.queued) { m in row(m, progress: dl.active[m.epId] ?? 0, done: false) }
+        ForEach(dl.items) { m in row(m, progress: 1, done: true) }
+    }
+    private func row(_ m: DlItem, progress: Double, done: Bool) -> some View {
+        let s = Series(id: m.seriesId, title: m.seriesTitle, cover: m.cover, orientation: m.wide ? "horizontal" : "vertical")
+        return HStack(spacing: 0) {
+            Cover(series: s).frame(width: 64, height: 86).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 0) {
+                Text(m.seriesTitle).font(.bv(15, .bold)).foregroundColor(C.text).lineLimit(1)
+                Text(T.ep(m.number) + " · " + (done ? T.t("Đã tải", "Downloaded") + " · " + String(format: "%.1f MB", Double(dl.bytes(m.epId)) / 1048576)
+                                                : T.t("Đang tải", "Downloading") + " \(Int(progress * 100))%")).font(.bv(12.5)).foregroundColor(C.muted)
+                if !done { ProgressLine(p: progress).padding(.top, 8) }
+            }.padding(.horizontal, 12).frame(maxWidth: .infinity, alignment: .leading)
+            if done {
+                Ico(Ic.trash, 16, C.muted).frame(width: 36, height: 36).background(C.surface2).clipShape(Circle())
+                    .onTap {
+                        ui.ask(T.t("Xoá tập đã tải?", "Delete download?"), T.t("Tập này sẽ bị xoá khỏi máy.", "This episode will be removed from the device."), T.t("Xoá", "Delete")) {
+                            dl.remove(m.epId)
                         }
-                        .listRowBackground(C.surface)
-                        .onTap { router.go(.player(seriesId: m.seriesId, epId: m.epId, offline: true)) }
                     }
-                    .onDelete { idx in for i in idx { dl.remove(dl.items[i].epId) } }
-                }
-                .scrollContentBackground(.hidden)
             }
         }
+        .padding(.vertical, 7)
+        .onTap { if done { Router.shared.go(.player(seriesId: m.seriesId, epId: m.epId, offline: true)) } }
     }
 }
 
-// MARK: - Toi
+// MARK: - Toi (.profile)
 
 struct MeView: View {
     @EnvironmentObject var app: AppState
-    @EnvironmentObject var router: Router
     @EnvironmentObject var ui: UIState
     @ObservedObject private var dl = Downloads.shared
 
     var body: some View {
+        let u = app.user
+        let id = u?.id ?? app.site?.me?.id
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 14) {
-                    Image(systemName: "person.fill").font(.system(size: 30)).foregroundColor(.white)
-                        .frame(width: 62, height: 62).background(C.grad).clipShape(Circle())
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(app.user?.name ?? T.t("Khách", "Guest")).font(.bv(20, .bold)).foregroundColor(C.text)
-                        Text(app.user?.email ?? T.t("Chưa đăng nhập", "Not signed in")).font(.bv(13)).foregroundColor(C.muted)
-                    }
-                    Spacer()
-                    if !app.loggedIn { WBtn(T.t("Đăng nhập", "Sign in"), kind: .primary, small: true) { ui.loginSheet = true } }
-                }
+            VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 0) {
-                    Stat(top: AnyView(HStack(spacing: 4) { Coin(size: 16); Text(T.num(app.credits)).font(.bv(17, .bold)).foregroundColor(C.text) }), label: "Credit") { router.go(.rewards) }
-                    Divider().frame(height: 34).background(C.line)
-                    Stat(top: AnyView(Text(app.isVip ? "VIP" : T.t("Chưa có", "None")).font(.bv(17, .bold)).foregroundColor(app.isVip ? C.gold : C.text)), label: T.t("Hội viên", "VIP")) { router.toTab(1) }
-                    Divider().frame(height: 34).background(C.line)
-                    Stat(top: AnyView(Image(systemName: "bookmark").font(.system(size: 17)).foregroundColor(C.text)), label: T.t("Danh sách", "My list")) { router.toTab(2) }
-                }
-                .padding(.vertical, 12).background(C.surface).clipShape(RoundedRectangle(cornerRadius: 16)).overlay(RoundedRectangle(cornerRadius: 16).stroke(C.line, lineWidth: 1))
-
-                if !app.loggedIn {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(T.t("Đăng ký nhận \(app.site?.signupBonus ?? 0) credit", "Sign up for \(app.site?.signupBonus ?? 0) credits")).font(.bv(15, .bold)).foregroundColor(Color(hex: 0x241a05))
-                            Text(T.t("Lưu phim, giữ credit khi đổi máy", "Save titles, keep credits across devices")).font(.bv(12.5)).foregroundColor(Color(hex: 0x4a3a10))
+                    ZStack {
+                        if u?.vip == true { C.goldGrad } else { C.grad }
+                        if let u { Text(u.name.trimmingCharacters(in: .whitespaces).first.map { String($0).uppercased() } ?? "?").font(.bv(26, .bold)).foregroundColor(.white) }
+                        else { Ico(Ic.user, 28, .white) }
+                    }.frame(width: 62, height: 62).clipShape(Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 8) {
+                            Text(u?.name ?? T.t("Khách", "Guest")).font(.bv(20, .bold)).foregroundColor(C.text).lineLimit(1)
+                            if u?.vip == true { Tag(text: "VIP", bg: C.gold.opacity(0.2), fg: C.gold) }
                         }
-                        Spacer()
-                        Image(systemName: "chevron.right").foregroundColor(Color(hex: 0x241a05))
+                        Text((id != nil && id! > 0 ? "ID: " + String(format: "%06d", id!) : T.t("Chưa đăng nhập", "Not signed in")) + (u != nil ? " · \(u!.email)" : ""))
+                            .font(.bv(13)).foregroundColor(C.muted).lineLimit(1)
+                    }.padding(.horizontal, 14).frame(maxWidth: .infinity, alignment: .leading)
+                    if u == nil { WBtn(T.t("Đăng nhập", "Sign in"), kind: .primary, size: .sm) { ui.loginSheet = true } }
+                }
+                .padding(.top, 6)
+
+                HStack(spacing: 0) {
+                    Stat(label: T.t("Credit", "Credits")) {
+                        HStack(spacing: 5) { Coin(size: 16); Text(T.num(app.credits)).font(.bv(15, .bold)).foregroundColor(C.text) }
+                    } action: { Router.shared.go(.rewards) }
+                    Rectangle().fill(C.line).frame(width: 1)
+                    Stat(label: T.t("Hội viên", "Membership")) {
+                        Text(u?.vip == true ? T.t("Đang dùng", "Active") : T.t("Chưa có", "None")).font(.bv(15, .bold)).foregroundColor(C.text)
+                    } action: { Router.shared.toTab(1) }
+                    Rectangle().fill(C.line).frame(width: 1)
+                    Stat(label: T.t("Danh sách", "My list")) { Ico(Ic.bookmark, 17) } action: { Router.shared.toTab(2) }
+                }
+                .frame(height: 70)
+                .background(C.surface).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(C.line, lineWidth: 1))
+
+                if u?.vip != true {
+                    HStack(spacing: 0) {
+                        Ico(Ic.crown, 20, C.gold).frame(width: 40, height: 40).background(C.gold.opacity(0.2)).clipShape(Circle())
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(T.t("Tham gia Hội viên", "Join membership")).font(.bv(15.5, .bold)).foregroundColor(C.gold)
+                            Text(T.t("Xem toàn bộ phim, không quảng cáo", "Watch everything, no ads")).font(.bv(13)).foregroundColor(C.text.opacity(0.85))
+                        }.padding(.horizontal, 12).frame(maxWidth: .infinity, alignment: .leading)
+                        WBtn(T.t("Tham gia", "Join"), kind: .gold, size: .sm) { Router.shared.toTab(1) }
                     }
-                    .padding(16).background(C.goldGrad).clipShape(RoundedRectangle(cornerRadius: 16))
-                    .onTap { router.go(.login(register: true)) }
+                    .padding(16)
+                    .background(LinearGradient(colors: [C.gold.opacity(0.25), C.gold.opacity(0.05)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(C.gold.opacity(0.35), lineWidth: 1))
+                    .onTap { Router.shared.toTab(1) }
                 }
 
                 VStack(spacing: 0) {
-                    MenuRow(icon: "gift", text: T.t("Nhận thưởng", "Rewards")) { router.go(.rewards) }
-                    MenuRow(icon: "list.bullet.rectangle", text: T.t("Lịch sử credit", "Credit history")) { if app.loggedIn { router.go(.ledger) } else { ui.loginSheet = true } }
-                    MenuRow(icon: "arrow.down.circle", text: T.t("Phim đã tải", "Downloads"), value: dl.items.isEmpty ? nil : "\(dl.items.count)") { router.go(.downloads) }
-                    MenuRow(icon: "globe", text: T.t("Ngôn ngữ", "Language"), value: app.lang == "en" ? "English" : "Tiếng Việt") { ui.modal = "lang" }
-                    MenuRow(icon: "gearshape", text: T.t("Cài đặt", "Settings")) { ui.modal = "settings" }
-                    if app.loggedIn { MenuRow(icon: "person.crop.circle", text: T.t("Tài khoản", "Account")) { ui.modal = "account" } }
-                    MenuRow(icon: "questionmark.circle", text: T.t("Trợ giúp", "Help")) { ui.modal = "help" }
-                    MenuRow(icon: "shield", text: T.t("Chính sách quyền riêng tư", "Privacy policy")) { openWeb("/privacy") }
-                    MenuRow(icon: "c.circle", text: T.t("Bản quyền & báo cáo vi phạm", "Copyright & reports")) { openWeb("/copyright") }
-                    if app.loggedIn {
-                        MenuRow(icon: "rectangle.portrait.and.arrow.right", text: T.t("Đăng xuất", "Sign out"), danger: true) {
-                            ui.ask(T.t("Đăng xuất?", "Sign out?"), T.t("Bạn có thể đăng nhập lại bất cứ lúc nào.", "You can sign in again any time."), T.t("Đăng xuất", "Sign out")) {
-                                Task { _ = try? await Api.request("POST", "/api/auth/logout"); app.signOut(); await app.refresh() }
-                            }
+                    ForEach(Array(rows(u).enumerated()), id: \.offset) { i, r in
+                        if i > 0 { Line() }
+                        HStack(spacing: 0) {
+                            Ico(r.icon, 20, C.muted)
+                            Text(r.label).font(.bv(15.5, .semibold)).foregroundColor(C.text).padding(.leading, 14).frame(maxWidth: .infinity, alignment: .leading)
+                            if let v = r.value { Text(v).font(.bv(14)).foregroundColor(C.muted).padding(.trailing, 6) }
+                            Ico(Ic.chev, 16, C.muted)
                         }
+                        .padding(.horizontal, 16).frame(minHeight: 52)
+                        .onTap(r.action)
                     }
                 }
-                .background(C.surface).clipShape(RoundedRectangle(cornerRadius: 16)).overlay(RoundedRectangle(cornerRadius: 16).stroke(C.line, lineWidth: 1))
+                .background(C.surface).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(C.line, lineWidth: 1))
 
-                Text("\(app.site?.siteName ?? "Phim98") · \(T.t("Phiên bản", "Version")) \(Api.version) (iOS)").font(.bv(12.5)).foregroundColor(C.muted).frame(maxWidth: .infinity)
-            }.padding(16).padding(.bottom, 20)
+                Text("\(app.site?.siteName ?? "Phim98") · \(T.t("Phiên bản", "Version")) \(Api.version)").font(.bv(13)).foregroundColor(C.muted)
+                    .frame(maxWidth: .infinity).padding(.top, 4)
+            }
+            .padding(16).padding(.bottom, 10)
         }
+        .task { await app.refresh() }
+    }
+
+    private struct Row { let icon: IconDef; let label: String; let value: String?; let action: () -> Void }
+
+    private func rows(_ u: User?) -> [Row] {
+        var r: [Row] = []
+        r.append(Row(icon: Ic.gift, label: T.t("Nhận thưởng", "Rewards"), value: nil) { Router.shared.go(.rewards) })
+        if u != nil { r.append(Row(icon: Ic.wallet, label: T.t("Lịch sử credit", "Credit history"), value: nil) { Router.shared.go(.ledger) }) }
+        r.append(Row(icon: Ic.down, label: T.t("Phim đã tải", "Downloads"), value: dl.items.isEmpty ? nil : "\(dl.items.count)") { Router.shared.toTab(2) })
+        r.append(Row(icon: Ic.globe, label: T.t("Ngôn ngữ", "Language"), value: T.en ? "English" : "Tiếng Việt") { ui.modal = "lang" })
+        r.append(Row(icon: Ic.gear, label: T.t("Cài đặt", "Settings"), value: nil) { ui.modal = "settings" })
+        if u != nil { r.append(Row(icon: Ic.user, label: T.t("Tài khoản", "Account"), value: nil) { ui.modal = "account" }) }
+        r.append(Row(icon: Ic.help, label: T.t("Trợ giúp & phản hồi", "Help & feedback"), value: nil) { ui.modal = "help" })
+        r.append(Row(icon: Ic.shield, label: T.t("Chính sách quyền riêng tư", "Privacy policy"), value: nil) { openWeb("/privacy") })
+        if u != nil {
+            r.append(Row(icon: Ic.out, label: T.t("Đăng xuất", "Sign out"), value: nil) {
+                ui.ask(T.t("Đăng xuất?", "Sign out?"), T.t("Bạn có thể đăng nhập lại bất cứ lúc nào.", "You can sign in again any time."), T.t("Đăng xuất", "Sign out")) {
+                    Task {
+                        _ = try? await Api.request("POST", "/api/auth/logout")
+                        app.signOut(); await app.refresh(); Router.shared.toTab(0)
+                    }
+                }
+            })
+        }
+        return r
     }
 }
 
-private struct Stat: View {
-    let top: AnyView
+private struct Stat<V: View>: View {
     let label: String
+    @ViewBuilder let value: () -> V
     let action: () -> Void
     var body: some View {
-        VStack(spacing: 4) { top; Text(label).font(.bv(12.5)).foregroundColor(C.muted) }.frame(maxWidth: .infinity).onTap(action)
-    }
-}
-
-struct MenuRow: View {
-    let icon: String
-    let text: String
-    var value: String? = nil
-    var danger = false
-    let action: () -> Void
-    var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: icon).font(.system(size: 17)).foregroundColor(danger ? C.accent : C.muted).frame(width: 24)
-            Text(text).font(.bv(15, .medium)).foregroundColor(danger ? C.accent : C.text)
-            Spacer()
-            if let value { Text(value).font(.bv(13)).foregroundColor(C.muted) }
-            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundColor(C.muted.opacity(0.7))
+        VStack(spacing: 2) {
+            HStack(spacing: 0) { value() }
+            Text(label).font(.bv(12.5)).foregroundColor(C.muted)
         }
-        .padding(.horizontal, 16).frame(minHeight: 52).onTap(action)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onTap(action)
     }
 }
 
 func openWeb(_ path: String) {
-    if let u = Api.url(path) { UIApplication.shared.open(u) }
+    if let u = URL(string: (Api.url(path)?.absoluteString ?? "") + (T.en ? "?lang=en" : "")) { UIApplication.shared.open(u) }
 }
 
-// MARK: - Hop thoai: ngon ngu, cai dat, tro giup, tai khoan
+// MARK: - Hop thoai cua trang Toi
 
-struct AccountModal: View {
-    let kind: String
+struct AccountModals: View {
     @EnvironmentObject var app: AppState
+    @EnvironmentObject var ui: UIState
+    var body: some View {
+        switch ui.modal {
+        case "lang":
+            WebModal(onDismiss: { ui.modal = nil }) {
+                ModalTitle(T.t("Chọn ngôn ngữ", "Choose language"))
+                ForEach([("vi", "Tiếng Việt", "Vietnamese"), ("en", "English", "Tiếng Anh")], id: \.0) { code, name, sub in
+                    let on = (code == "en") == T.en
+                    HStack {
+                        Text(name).font(.bv(15, .semibold)).foregroundColor(C.text).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(sub).font(.bv(13)).foregroundColor(C.muted)
+                    }
+                    .padding(16).background(C.surface2).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(on ? C.accent : C.line, lineWidth: 1))
+                    .padding(.bottom, 10)
+                    .onTap { ui.modal = nil; if !on { app.setLang(code) } }
+                }
+            }
+        case "settings": SettingsModal()
+        case "help":
+            WebModal(onDismiss: { ui.modal = nil }) {
+                ModalTitle(T.t("Trợ giúp & phản hồi", "Help & feedback"))
+                ForEach(helpItems, id: \.0) { q, a in
+                    Text(q).font(.bv(15, .semibold)).foregroundColor(C.text).padding(.top, 6)
+                    Text(a).font(.bv(14)).foregroundColor(C.muted).lineSpacing(3).padding(.bottom, 6)
+                }
+                if let mail = app.site?.supportEmail, !mail.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Text(T.t("Góp ý hoặc báo lỗi: ", "Feedback or bugs: ") + mail).font(.bv(14)).foregroundColor(C.accent).padding(.top, 8)
+                        .onTap { if let u = URL(string: "mailto:\(mail)") { UIApplication.shared.open(u) } }
+                }
+                ModalActions { WBtn(T.t("Đóng", "Close"), kind: .primary) { ui.modal = nil } }
+            }
+        case "account": AccountModal()
+        default: EmptyView()
+        }
+    }
+
+    private var helpItems: [(String, String)] { [
+        (T.t("Mở khoá tập phim thế nào?", "How do I unlock episodes?"),
+         T.t("Xem quảng cáo, dùng credit (nhận miễn phí ở mục Nhận thưởng) hoặc trở thành Hội viên để xem tất cả.", "Watch an ad, spend credits (free in Rewards) or become a member to watch everything.")),
+        (T.t("Không đăng nhập có mất tập đã mở không?", "Do I lose unlocked episodes without an account?"),
+         T.t("Không. Tập đã mở và phim đang xem được lưu trên máy này. Đăng ký tài khoản để giữ lại trên mọi thiết bị.", "No. Unlocked episodes and progress are saved on this device. Sign up to keep them on every device.")),
+        (T.t("Phụ đề", "Subtitles"),
+         T.t("Bấm nút CC trong trình phát để bật / tắt hoặc đổi ngôn ngữ phụ đề.", "Tap CC in the player to turn subtitles on/off or change language.")),
+        (T.t("Tải phim xem offline", "Offline downloads"),
+         T.t("Trong trình phát phim ngang, bấm nút tải về. Tập đã tải nằm ở mục Danh sách.", "In the movie player tap download. Downloads are in My list.")),
+    ] }
+}
+
+private struct SettingsModal: View {
     @EnvironmentObject var ui: UIState
     @State private var sub = Prefs.autoSub
     @State private var mute = Prefs.muted
     @State private var notif = Prefs.notifyNew
-    @State private var name = ""
+    var body: some View {
+        WebModal(onDismiss: { ui.modal = nil }) {
+            ModalTitle(T.t("Cài đặt", "Settings"))
+            SwitchRow(label: T.t("Tự bật phụ đề tiếng Việt", "Turn on subtitles automatically"), on: $sub).onChange(of: sub) { Prefs.autoSub = $0 }
+            SwitchRow(label: T.t("Tắt tiếng khi mở phim", "Start videos muted"), on: $mute).onChange(of: mute) { Prefs.muted = $0 }
+            SwitchRow(label: T.t("Báo khi phim trong Danh sách có tập mới", "Notify me about new episodes"), on: $notif).onChange(of: notif) { v in
+                Prefs.notifyNew = v; NewEps.schedule(); if v { NewEps.askPermission() }
+            }
+            ModalActions { WBtn(T.t("Xong", "Done"), kind: .primary) { ui.modal = nil } }
+        }
+    }
+}
+
+private struct SwitchRow: View {
+    let label: String
+    @Binding var on: Bool
+    var body: some View {
+        HStack {
+            Text(label).font(.bv(15)).foregroundColor(C.text).frame(maxWidth: .infinity, alignment: .leading)
+            Toggle("", isOn: $on).labelsHidden().tint(C.accent)
+        }
+        .padding(.vertical, 10)
+    }
+}
+
+private struct AccountModal: View {
+    @EnvironmentObject var app: AppState
+    @EnvironmentObject var ui: UIState
+    @State private var name = AppState.shared.user?.name ?? ""
     @State private var cur = ""
     @State private var next = ""
+    @State private var err = ""
+    @State private var delOpen = false
     @State private var delPass = ""
-
+    @State private var delErr = ""
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                switch kind {
-                case "lang":
-                    Title(T.t("Ngôn ngữ", "Language"))
-                    ForEach([("vi", "Tiếng Việt"), ("en", "English")], id: \.0) { code, label in
-                        HStack { Text(label).font(.bv(16, .medium)); Spacer(); if app.lang == code { Image(systemName: "checkmark").foregroundColor(C.accent) } }
-                            .padding(14).background(C.surface2).clipShape(RoundedRectangle(cornerRadius: 12))
-                            .onTap { ui.modal = nil; app.setLang(code) }
-                    }
-                case "settings":
-                    Title(T.t("Cài đặt", "Settings"))
-                    Toggle(T.t("Tự bật phụ đề tiếng Việt", "Turn on subtitles automatically"), isOn: $sub).onChange(of: sub) { Prefs.autoSub = $0 }
-                    Toggle(T.t("Tắt tiếng khi mở phim", "Start videos muted"), isOn: $mute).onChange(of: mute) { Prefs.muted = $0 }
-                    Toggle(T.t("Báo khi phim trong Danh sách có tập mới", "Notify me about new episodes"), isOn: $notif).onChange(of: notif) { v in
-                        Prefs.notifyNew = v; if v { NewEps.askPermission() }; NewEps.schedule()
-                    }
-                case "help":
-                    Title(T.t("Trợ giúp", "Help"))
-                    QA(T.t("Credit là gì?", "What are credits?"), T.t("Credit dùng để mở khoá tập phim và đổi lấy VIP. Nhận miễn phí bằng điểm danh mỗi ngày và xem quảng cáo.", "Credits unlock episodes and can be exchanged for VIP. Earn them free with daily check-in and ads."))
-                    QA(T.t("VIP được gì?", "What does VIP include?"), T.t("Xem toàn bộ tập phim, không quảng cáo, điểm danh nhận nhiều credit hơn.", "Every episode, no ads, more check-in credits."))
-                    QA(T.t("Xem phim không cần mạng?", "Watch offline?"), T.t("Mở trang phim, bấm \"Tải các tập mở\". Phim đã tải nằm ở Tôi → Phim đã tải.", "Open a series and tap \"Download open\". Find them in Me → Downloads."))
-                    if let m = app.site?.supportEmail, !m.isEmpty {
-                        Text(T.t("Liên hệ: \(m)", "Contact: \(m)")).font(.bv(14)).foregroundColor(C.accent).onTap { if let u = URL(string: "mailto:\(m)") { UIApplication.shared.open(u) } }
-                    }
-                case "account":
-                    Title(T.t("Tài khoản", "Account"))
-                    Field(label: T.t("Tên hiển thị", "Display name"), text: $name)
-                    WBtn(T.t("Lưu tên", "Save name"), small: true) {
-                        Task { do { _ = try await Api.request("POST", "/api/me/profile", ["name": name.trimmingCharacters(in: .whitespaces)]); toast(T.t("Đã lưu.", "Saved.")); await app.refresh() } catch { toastErr(error) } }
-                    }
-                    Divider().background(C.line)
-                    Field(label: T.t("Mật khẩu hiện tại", "Current password"), text: $cur, secure: true)
-                    Field(label: T.t("Mật khẩu mới", "New password"), text: $next, secure: true)
-                    WBtn(T.t("Đổi mật khẩu", "Change password"), small: true) {
-                        Task { do { _ = try await Api.request("POST", "/api/me/password", ["current": cur, "next": next]); ui.modal = nil; toast(T.t("Đã đổi mật khẩu.", "Password changed.")) } catch { toastErr(error) } }
-                    }
-                    Divider().background(C.line)
-                    Text(T.t("Xoá tài khoản", "Delete account")).font(.bv(16, .bold)).foregroundColor(C.accent)
-                    Text(T.t("Xoá vĩnh viễn tài khoản, credit, VIP, lịch sử xem. Không thể khôi phục.", "Permanently deletes your account, credits, VIP and history. This can't be undone.")).font(.bv(13)).foregroundColor(C.muted)
-                    Field(label: T.t("Nhập mật khẩu để xác nhận", "Enter your password to confirm"), text: $delPass, secure: true)
-                    WBtn(T.t("Xoá vĩnh viễn tài khoản", "Delete my account"), small: true) {
+        WebModal(onDismiss: { ui.modal = nil }) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ModalTitle(T.t("Tài khoản", "Account"))
+                    Field(label: T.t("Tên hiển thị", "Display name"), value: Binding(get: { name }, set: { name = String($0.prefix(40)) }))
+                    WBtn(T.t("Lưu tên", "Save name"), size: .sm) {
                         Task {
-                            do { _ = try await Api.request("POST", "/api/me/delete", ["password": delPass]); ui.modal = nil; app.signOut(); await app.refresh(); toast(T.t("Đã xoá tài khoản.", "Account deleted.")) }
-                            catch { toastErr(error) }
+                            do {
+                                _ = try await Api.request("POST", "/api/me/profile", ["name": name.trimmingCharacters(in: .whitespaces)])
+                                ui.modal = nil; toast(T.t("Đã lưu.", "Saved.")); await app.refresh()
+                            } catch { toastErr(error) }
                         }
                     }
-                default: EmptyView()
+                    Line().padding(.vertical, 18)
+                    Field(label: T.t("Mật khẩu hiện tại", "Current password"), value: $cur, password: true)
+                    Field(label: T.t("Mật khẩu mới (≥ 8 ký tự, có chữ và số)", "New password (8+ chars, letters & numbers)"), value: $next, password: true)
+                    if !err.isEmpty { Text(err).font(.bv(13.5)).foregroundColor(Color(hex: 0xFF8095)) }
+                    ModalActions {
+                        WBtn(T.t("Đóng", "Close")) { ui.modal = nil }
+                        WBtn(T.t("Đổi mật khẩu", "Change password"), kind: .primary, enabled: !cur.isEmpty && !next.isEmpty) {
+                            Task {
+                                do { _ = try await Api.request("POST", "/api/me/password", ["current": cur, "next": next]); ui.modal = nil; toast(T.t("Đã đổi mật khẩu.", "Password changed.")) }
+                                catch { err = (error as? ApiError)?.message ?? error.localizedDescription }
+                            }
+                        }
+                    }
+                    Line().padding(.vertical, 18)
+                    Text((delOpen ? "▾ " : "▸ ") + T.t("Xoá tài khoản", "Delete account")).font(.bv(15)).foregroundColor(C.muted).onTap { delOpen.toggle() }
+                    if delOpen {
+                        Text(T.t("Xoá vĩnh viễn tài khoản, credit, VIP, lịch sử xem và các tập đã mở khoá. Không thể khôi phục.",
+                                 "Permanently deletes your account, credits, VIP, history and unlocked episodes. This cannot be undone."))
+                            .font(.bv(13.5)).foregroundColor(C.muted).padding(.vertical, 12)
+                        Field(label: T.t("Nhập mật khẩu để xác nhận", "Enter your password to confirm"), value: $delPass, password: true)
+                        if !delErr.isEmpty { Text(delErr).font(.bv(13.5)).foregroundColor(Color(hex: 0xFF8095)).padding(.bottom, 8) }
+                        Text(T.t("Xoá vĩnh viễn tài khoản", "Delete account permanently")).font(.bv(13.5, .semibold)).foregroundColor(Color(hex: 0xFF8095))
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(C.surface2).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(C.line, lineWidth: 1))
+                            .opacity(delPass.isEmpty ? 0.5 : 1)
+                            .onTap {
+                                guard !delPass.isEmpty else { return }
+                                ui.ask(T.t("Xoá tài khoản?", "Delete account?"), T.t("Toàn bộ credit, VIP và lịch sử sẽ mất vĩnh viễn.", "All credits, VIP and history will be lost forever."), T.t("Xoá vĩnh viễn", "Delete forever")) {
+                                    Task {
+                                        do {
+                                            _ = try await Api.request("POST", "/api/me/delete", ["password": delPass])
+                                            ui.modal = nil; toast(T.t("Đã xoá tài khoản.", "Account deleted."))
+                                            app.signOut(); await app.refresh(); Router.shared.toTab(0)
+                                        } catch { delErr = (error as? ApiError)?.message ?? error.localizedDescription }
+                                    }
+                                }
+                            }
+                    }
                 }
             }
-            .padding(20)
-            .tint(C.accent)
-            .font(.bv(15)).foregroundColor(C.text)
+            .frame(maxHeight: 560)
         }
-        .background(C.surface.ignoresSafeArea())
-        .onAppear { name = app.user?.name ?? "" }
+        .onAppear { if app.user == nil { ui.modal = nil } }
     }
 }
 
-private struct Title: View {
-    let t: String
-    init(_ t: String) { self.t = t }
-    var body: some View { Text(t).font(.bv(22, .bold)).foregroundColor(C.text).padding(.bottom, 4) }
-}
+// MARK: - Lich su credit (.balance + seg)
 
-private struct QA: View {
-    let q: String
-    let a: String
-    init(_ q: String, _ a: String) { self.q = q; self.a = a }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(q).font(.bv(15, .bold)).foregroundColor(C.text)
-            Text(a).font(.bv(14)).foregroundColor(C.muted)
-        }
+private func kindLabel(_ k: String) -> String {
+    switch k {
+    case "topup": return T.t("Nạp credit", "Top-up")
+    case "unlock": return T.t("Mở khoá tập", "Episode unlock")
+    case "ad": return T.t("Xem quảng cáo", "Ad reward")
+    case "checkin": return T.t("Điểm danh", "Check-in")
+    case "bonus": return T.t("Quà tặng", "Bonus")
+    case "vip": return T.t("Mua VIP", "VIP purchase")
+    case "admin": return T.t("Điều chỉnh", "Adjustment")
+    default: return k
     }
 }
-
-struct Field: View {
-    let label: String
-    @Binding var text: String
-    var secure = false
-    var email = false
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(.bv(13, .medium)).foregroundColor(C.muted)
-            Group {
-                if secure { SecureField("", text: $text) } else { TextField("", text: $text) }
-            }
-            .font(.bv(15)).foregroundColor(C.text)
-            .textInputAutocapitalization(.never).autocorrectionDisabled()
-            .keyboardType(email ? .emailAddress : .default)
-            .padding(.horizontal, 14).frame(height: 46)
-            .background(C.surface2).clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(C.line, lineWidth: 1))
-        }
-    }
-}
-
-// MARK: - Lich su credit
 
 struct LedgerView: View {
+    @EnvironmentObject var app: AppState
     @StateObject private var l = Loader<Items<LedgerItem>> { try await Api.get("/api/me/ledger") }
     var body: some View {
-        VStack(spacing: 0) {
-            PageTitle(title: T.t("Lịch sử credit", "Credit history"))
-            ScrollView {
-                LoadView(loader: l) { d in
-                    if d.items.isEmpty { EmptyState(icon: "list.bullet", title: T.t("Chưa có giao dịch", "No transactions yet")) }
-                    LazyVStack(spacing: 0) {
-                        ForEach(Array(d.items.enumerated()), id: \.offset) { _, x in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(x.note.isEmpty ? kindLabel(x.kind) : x.note).font(.bv(14.5, .medium)).foregroundColor(C.text)
-                                    Text(T.dateTime(x.createdAt)).font(.bv(12)).foregroundColor(C.muted)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Button { Router.shared.back() } label: { Ico(Ic.back, 20).frame(width: 34, height: 30, alignment: .leading).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).padding(.bottom, 8)
+                HStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(T.t("Số dư credit", "Credit balance")).font(.bv(15)).foregroundColor(C.muted)
+                        Text("\(CR) \(T.num(app.credits))").font(.bv(26, .heavy)).foregroundColor(C.text)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    WBtn(T.t("✦ Nhận credit miễn phí", "✦ Earn free credits")) { Router.shared.go(.rewards) }
+                }
+                .padding(18)
+                .background(LinearGradient(colors: [Color(hex: 0x2B1530), Color(hex: 0x1B1626)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(C.line, lineWidth: 1))
+                Text(T.t("Lịch sử credit", "Credit history")).font(.bv(14, .semibold)).foregroundColor(C.text)
+                    .frame(maxWidth: .infinity).frame(height: 38).background(C.surface2).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .padding(4).background(C.surface).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(C.line, lineWidth: 1))
+                    .padding(.top, 20).padding(.bottom, 16)
+                LoadBox(l: l, skeleton: { SkelList() }) { d in
+                    if d.items.isEmpty { EmptyState(text: T.t("Chưa có giao dịch nào.", "No transactions yet.")) }
+                    else {
+                        VStack(spacing: 0) {
+                            ForEach(Array(d.items.enumerated()), id: \.offset) { i, x in
+                                if i > 0 { Line() }
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(kindLabel(x.kind)).font(.bv(15)).foregroundColor(C.text)
+                                        Text([x.note, T.date(x.createdAt)].filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.joined(separator: " · "))
+                                            .font(.bv(12.5)).foregroundColor(C.muted)
+                                    }.frame(maxWidth: .infinity, alignment: .leading)
+                                    Text((x.delta >= 0 ? "+" : "") + T.num(x.delta)).font(.bv(15, .bold)).foregroundColor(x.delta >= 0 ? C.ok : Color(hex: 0xFF8095))
                                 }
-                                Spacer()
-                                Text((x.delta > 0 ? "+" : "") + T.num(x.delta)).font(.bv(16, .bold)).foregroundColor(x.delta > 0 ? C.ok : C.accent)
+                                .padding(.horizontal, 16).padding(.vertical, 12)
                             }
-                            .padding(.vertical, 12)
-                            .overlay(alignment: .bottom) { Rectangle().fill(C.line).frame(height: 0.5) }
                         }
-                    }.padding(.horizontal, 16)
+                        .background(C.surface).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(C.line, lineWidth: 1))
+                    }
                 }
             }
+            .padding(16)
         }
         .task { await l.load() }
-    }
-    private func kindLabel(_ k: String) -> String {
-        switch k {
-        case "checkin": return T.t("Điểm danh", "Check-in")
-        case "ad": return T.t("Xem quảng cáo", "Ad reward")
-        case "unlock": return T.t("Mở khoá tập", "Episode unlock")
-        case "vip": return T.t("Mua VIP", "VIP purchase")
-        case "bonus": return T.t("Quà tặng", "Bonus")
-        default: return k
-        }
     }
 }

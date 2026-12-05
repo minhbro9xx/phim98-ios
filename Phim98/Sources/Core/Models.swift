@@ -9,7 +9,10 @@ struct Def<P: DefaultValue>: Decodable, Hashable {
     init(wrappedValue: P.V) { self.wrappedValue = wrappedValue }
     init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
-        wrappedValue = (try? c.decode(P.V.self)) ?? P.value
+        if let v = try? c.decode(P.V.self) { wrappedValue = v; return }
+        // So kieu Double (vd. 12.0) cho truong Int.
+        if P.V.self == Int.self, let d = try? c.decode(Double.self), d.isFinite, let v = Int(d.rounded()) as? P.V { wrappedValue = v; return }
+        wrappedValue = P.value
     }
 }
 extension KeyedDecodingContainer {
@@ -20,14 +23,21 @@ extension KeyedDecodingContainer {
 enum Str: DefaultValue { static var value: String { "" } }
 enum Zero: DefaultValue { static var value: Int { 0 } }
 enum One: DefaultValue { static var value: Int { 1 } }
+enum Two: DefaultValue { static var value: Int { 2 } }
+enum Ten: DefaultValue { static var value: Int { 10 } }
+enum Fifteen: DefaultValue { static var value: Int { 15 } }
+enum Thousand: DefaultValue { static var value: Int { 1000 } }
 enum ZeroD: DefaultValue { static var value: Double { 0 } }
 enum False: DefaultValue { static var value: Bool { false } }
 enum True: DefaultValue { static var value: Bool { true } }
+enum SiteName: DefaultValue { static var value: String { "Phim98" } }
+enum MonthUnit: DefaultValue { static var value: String { "month" } }
 enum Empty<X: Decodable & Hashable>: DefaultValue { static var value: [X] { [] } }
 
 struct Series: Decodable, Hashable, Identifiable {
     let id: Int
     @Def<Str> var title: String
+    var titleOrig: String?
     var cover: String?
     var genres: String?
     @Def<Zero> var freeEps: Int
@@ -41,6 +51,10 @@ struct Series: Decodable, Hashable, Identifiable {
     var epNumber: Int?
     var position: Double?
     var duration: Double?
+
+    init(id: Int, title: String, cover: String? = nil, orientation: String? = nil) {
+        self.id = id; self.title = title; self.cover = cover; self.orientation = orientation
+    }
 
     var wide: Bool { orientation == "horizontal" }
     func coverURL(_ w: Int = 360) -> URL? {
@@ -74,6 +88,7 @@ struct Episode: Decodable, Hashable, Identifiable {
     var duration: Double?
     var thumb: String?
     var access: String?
+    init(id: Int, number: Int, access: String?) { self.id = id; self.number = number; self.access = access }
     var locked: Bool { access == nil }
     var thumbURL: URL? { Api.img(thumb, 360) }
 }
@@ -87,7 +102,10 @@ struct SeriesDetail: Decodable {
     var history: History?
 }
 
-struct SubTrack: Decodable, Hashable { @Def<Str> var lang: String; @Def<Str> var label: String; @Def<Str> var url: String }
+struct SubTrack: Decodable, Hashable {
+    @Def<Str> var lang: String; @Def<Str> var label: String; @Def<Str> var url: String
+    init(lang: String, label: String, url: String) { self.lang = lang; self.label = label; self.url = url }
+}
 
 /// Ket qua /api/episodes/:id/play — ca khi duoc xem (src) va khi dang khoa (402).
 struct PlayInfo: Decodable, Hashable {
@@ -129,7 +147,7 @@ struct GuestMe: Decodable, Hashable { @Def<Zero> var id: Int; @Def<Zero> var cre
 struct Plan: Decodable, Hashable, Identifiable {
     let id: String
     @Def<Str> var name: String
-    @Def<Str> var unit: String
+    @Def<MonthUnit> var unit: String
     @Def<One> var count: Int
     @Def<Zero> var vnd: Int
     @Def<Zero> var credits: Int
@@ -140,17 +158,20 @@ struct AdsCfg: Decodable, Hashable {
     @Def<False> var enabled: Bool
     @Def<Zero> var rewardCredits: Int
     @Def<Zero> var dailyLimit: Int
-    @Def<Zero> var seconds: Int
+    @Def<Fifteen> var seconds: Int
     @Def<False> var unlockByAd: Bool
 }
 
 struct Site: Decodable {
-    @Def<Str> var siteName: String
+    @Def<SiteName> var siteName: String
     @Def<Str> var tagline: String
     @Def<Str> var supportEmail: String
     @Def<Zero> var signupBonus: Int
+    @Def<Str> var googleClientId: String
+    @Def<Thousand> var creditVnd: Int
     @Def<Empty<Plan>> var vipPlans: [Plan]
-    @Def<Zero> var vipCheckinMultiplier: Int
+    @Def<Ten> var defaultEpPrice: Int
+    @Def<Two> var vipCheckinMultiplier: Int
     var ads: AdsCfg?
     var user: User?
     @Def<False> var isGuest: Bool
@@ -175,7 +196,7 @@ struct Tasks: Decodable {
 }
 
 struct AdInfo: Decodable, Hashable { @Def<Str> var title: String; var link: String?; var src: String? }
-struct AdStart: Decodable { let token: String; @Def<Zero> var seconds: Int; @Def<Zero> var reward: Int; var ad: AdInfo? }
+struct AdStart: Decodable { let token: String; @Def<Fifteen> var seconds: Int; @Def<Zero> var reward: Int; var ad: AdInfo? }
 struct AdFinish: Decodable { @Def<Zero> var remaining: Int; @Def<Zero> var reward: Int; @Def<Zero> var credits: Int; var unlocked: Int? }
 
 struct Library: Decodable { @Def<Empty<Series>> var history: [Series]; @Def<Empty<Series>> var favorites: [Series] }
@@ -188,8 +209,8 @@ struct LedgerItem: Decodable, Hashable {
     @Def<Zero> var createdAt: Int
 }
 
-struct AuthResult: Decodable { var user: User?; var token: String? }
-struct CheckinResult: Decodable { @Def<Zero> var amount: Int; @Def<Zero> var credits: Int }
+struct AuthResult: Decodable { var user: User?; var token: String?; @Def<False> var created: Bool }
+struct CheckinResult: Decodable { @Def<Zero> var amount: Int; @Def<Zero> var credits: Int; @Def<Zero> var day: Int }
 struct VipResult: Decodable { @Def<Zero> var vipUntil: Int; @Def<Zero> var credits: Int }
 struct UnlockResult: Decodable { @Def<Zero> var credits: Int }
 struct FavResult: Decodable { @Def<False> var favorite: Bool }

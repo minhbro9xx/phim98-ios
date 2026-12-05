@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Cac man hinh co the mo (ngan xep dieu huong rieng, giong app Android).
+/// Cac man hinh co the mo (ngan xep dieu huong giong Nav ben Android).
 enum Route: Hashable {
     case series(Int)
+    /// offline = phat tap da tai (khong can mang).
     case player(seriesId: Int, epId: Int, offline: Bool = false)
     case search(String)
     case browse(title: String, orientation: String? = nil, genre: String? = nil, sort: String? = nil)
@@ -10,7 +11,6 @@ enum Route: Hashable {
     case login(register: Bool)
     case rewards
     case ledger
-    case downloads
 }
 
 /// Trang thai dung chung: cau hinh site, nguoi dung, so credit.
@@ -25,7 +25,6 @@ final class AppState: ObservableObject {
     @Published var lang = Prefs.lang
 
     var loggedIn: Bool { user != nil }
-    var isVip: Bool { (user?.vipUntil ?? 0) > Int(Date().timeIntervalSince1970 * 1000) }
 
     func refresh() async {
         guard let s: Site = try? await Api.get("/api/site") else { return }
@@ -40,6 +39,7 @@ final class AppState: ObservableObject {
     }
 
     func signedIn(_ r: AuthResult) {
+        Api.clearCache()
         if let t = r.token { Prefs.token = t; Prefs.guest = false }
         user = r.user
         credits = r.user?.credits ?? credits
@@ -47,11 +47,13 @@ final class AppState: ObservableObject {
     }
 
     func signOut() {
+        Api.clearCache()
         Prefs.token = nil; Prefs.guest = true
         user = nil; credits = 0
         version += 1
     }
 
+    /// Doi ngon ngu: ve lai toan bo giao dien (giong recreate() ben Android).
     func setLang(_ code: String) {
         Prefs.lang = code
         lang = code
@@ -64,13 +66,15 @@ final class Router: ObservableObject {
     static let shared = Router()
     @Published var tab = 0
     @Published var path: [Route] = []
+    var top: Route? { path.last }
     func go(_ r: Route) { path.append(r) }
     func back() { if !path.isEmpty { path.removeLast() } }
+    func replace(_ r: Route) { if path.isEmpty { path.append(r) } else { path[path.count - 1] = r } }
     /// Bam tab duoi: ve man hinh tab do (bo cac trang con).
     func toTab(_ i: Int) { path = []; tab = i }
 }
 
-/// Thong bao nho, hop thoai xac nhan, bang dang nhap.
+/// Thong bao nho, hop thoai xac nhan, bang dang nhap, hop thoai trang Toi.
 @MainActor
 final class UIState: ObservableObject {
     static let shared = UIState()
@@ -79,21 +83,24 @@ final class UIState: ObservableObject {
     @Published var toast: Toast?
     @Published var confirm: Confirm?
     @Published var loginSheet = false
+    /// lang | settings | help | account
     @Published var modal: String?
-    /// Trinh phat dang o che do toan man hinh ngang (an thanh tab).
+    @Published var searchText = ""
+    /// Trinh phat phim ngang dang toan man hinh (an thanh tab).
     @Published var fullscreen = false
 
     func show(_ text: String, error: Bool = false) {
         let t = Toast(text: text, error: error)
-        toast = t
-        Task { try? await Task.sleep(nanoseconds: 2_600_000_000); if toast == t { toast = nil } }
+        withAnimation(.easeOut(duration: 0.2)) { toast = t }
+        Task { try? await Task.sleep(nanoseconds: 2_800_000_000); if toast == t { withAnimation { toast = nil } } }
     }
-    func ask(_ title: String, _ text: String, _ ok: String, _ action: @escaping () -> Void) {
+    func ask(_ title: String, _ text: String, _ ok: String = T.t("Đồng ý", "OK"), _ action: @escaping () -> Void) {
         confirm = Confirm(title: title, text: text, ok: ok, action: action)
     }
 }
 
 @MainActor func toast(_ s: String) { UIState.shared.show(s) }
+@MainActor func toastErr(_ s: String) { UIState.shared.show(s, error: true) }
 @MainActor func toastErr(_ e: Error) { UIState.shared.show((e as? ApiError)?.message ?? e.localizedDescription, error: true) }
 
 /// Khoa / mo xoay man hinh (chi xoay ngang khi xem phim ngang toan man hinh).
@@ -105,5 +112,44 @@ enum Orientation {
         guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: landscape ? .landscapeRight : (pad ? .all : .portrait))) { _ in }
         scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+    }
+}
+
+/// Mo san 1 man hinh khi chay voi tham so (chi dung de chup man hinh tu dong tren may ao): -shot home|vip|list|me|rewards|series:ID|...
+enum ShotMode {
+    static var arg: String? {
+        let a = ProcessInfo.processInfo.arguments
+        guard let i = a.firstIndex(of: "-shot"), i + 1 < a.count else { return nil }
+        return a[i + 1]
+    }
+    @MainActor static func apply() {
+        guard let s = arg else { return }
+        let a = ProcessInfo.processInfo.arguments
+        if let i = a.firstIndex(of: "-lang"), i + 1 < a.count { Prefs.lang = a[i + 1] } else { Prefs.lang = "vi" }
+        Prefs.muted = true
+        let r = Router.shared, ui = UIState.shared
+        let parts = s.split(separator: ":").map(String.init)
+        let id = parts.count > 1 ? Int(parts[1]) ?? 1 : 1
+        switch parts[0] {
+        case "vip": r.toTab(1)
+        case "list": r.toTab(2)
+        case "me": r.toTab(3)
+        case "rewards": r.go(.rewards)
+        case "ledger": r.go(.ledger)
+        case "series": r.go(.series(id))
+        case "player": r.go(.player(seriesId: id, epId: parts.count > 2 ? Int(parts[2]) ?? 1 : 1))
+        case "ranking": r.go(.ranking(newest: false))
+        case "newest": r.go(.ranking(newest: true))
+        case "movies": r.go(.browse(title: T.t("Phim ngang 16:9", "16:9 movies"), orientation: "horizontal"))
+        case "shorts": r.go(.browse(title: T.t("Phim ngắn dọc", "Vertical shorts"), orientation: "vertical"))
+        case "search": r.go(.search(parts.count > 1 ? parts[1] : "a"))
+        case "login": r.go(.login(register: false))
+        case "register": r.go(.login(register: true))
+        case "sheet": r.toTab(3); ui.loginSheet = true
+        case "settings": r.toTab(3); ui.modal = "settings"
+        case "help": r.toTab(3); ui.modal = "help"
+        case "lang": r.toTab(3); ui.modal = "lang"
+        default: break
+        }
     }
 }
