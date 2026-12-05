@@ -54,6 +54,7 @@ struct VipView: View {
         }
         .background(C.bg.ignoresSafeArea())
         .task { if app.site == nil || app.user != nil { await app.refreshRetry(5) } }
+        .onAppear { Ev.send("vip_view") }
     }
 
     /// Thanh tren: quay lai · "Hoi vien" · Khoi phuc (giong app mau).

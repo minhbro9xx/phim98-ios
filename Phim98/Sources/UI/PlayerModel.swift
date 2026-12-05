@@ -36,7 +36,12 @@ enum VTT {
 /// Bo phat video dung chung cho phim doc / ngang / quang cao.
 @MainActor
 final class PlayerModel: ObservableObject {
-    let player = AVPlayer()
+    /// Doi sang AVPlayer da tai truoc khi vuot toi tap ke tiep (xem adoptPre).
+    @Published private(set) var player = AVPlayer()
+    /// Tai truoc tap ke tiep (giong TikTok): 1 AVPlayer an, tat tieng, khong phat.
+    private var prePlayer: AVPlayer?
+    private(set) var preId: Int?
+    var prePlay: PlayInfo?
     @Published var time: Double = 0
     @Published var duration: Double = 0
     @Published var playing = false
@@ -56,7 +61,11 @@ final class PlayerModel: ObservableObject {
 
     init() {
         player.isMuted = muted
-        timeObs = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] t in
+        timeObs = addTimeObs(player)
+    }
+
+    private func addTimeObs(_ p: AVPlayer) -> Any {
+        p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] t in
             Task { @MainActor in self?.tick(t) }
         }
     }
@@ -78,12 +87,56 @@ final class PlayerModel: ObservableObject {
         return cues.first { time >= $0.start && time <= $0.end }?.text
     }
 
-    func load(_ url: URL, start: Double = 0, autoplay: Bool = true) {
-        ended = false; failed = false; time = 0; duration = 0
+    private func makeItem(_ url: URL) -> AVPlayerItem {
         var headers: [String: String] = ["User-Agent": Api.ua]
         if url.host == Api.host, let t = Prefs.token { headers["Authorization"] = "Bearer \(t)"; headers["X-App"] = "1" }
         let asset = AVURLAsset(url: url, options: url.isFileURL ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])
-        let item = AVPlayerItem(asset: asset)
+        return AVPlayerItem(asset: asset)
+    }
+
+    func load(_ url: URL, start: Double = 0, autoplay: Bool = true) {
+        ended = false; failed = false; time = 0; duration = 0
+        let item = makeItem(url)
+        observe(item)
+        player.replaceCurrentItem(with: item)
+        if start > 3 { player.seek(to: CMTime(seconds: start, preferredTimescale: 600)) }
+        if autoplay { player.playImmediately(atRate: rate) }
+    }
+
+    /// Nap truoc tap `id` tren AVPlayer an (dung bang thong it: ~8 giay dau).
+    func preload(id: Int, url: URL, info: PlayInfo) {
+        guard preId != id else { return }
+        dropPre()
+        let p = AVPlayer()
+        p.isMuted = true
+        let item = makeItem(url)
+        item.preferredForwardBufferDuration = 8
+        p.replaceCurrentItem(with: item)
+        prePlayer = p; preId = id; prePlay = info
+    }
+
+    func dropPre() {
+        prePlayer?.replaceCurrentItem(with: nil)
+        prePlayer = nil; preId = nil; prePlay = nil
+    }
+
+    /// Vuot toi tap da tai truoc: doi sang AVPlayer an (da co du lieu) thay vi tai lai tu dau.
+    func adoptPre(id: Int, start: Double) -> Bool {
+        guard preId == id, let p = prePlayer, let item = p.currentItem, item.status != .failed else { return false }
+        prePlayer = nil; preId = nil; prePlay = nil
+        if let o = timeObs { player.removeTimeObserver(o) }
+        player.pause(); player.replaceCurrentItem(with: nil)
+        ended = false; failed = false; time = 0; duration = 0
+        p.isMuted = muted
+        player = p
+        timeObs = addTimeObs(p)
+        observe(item)
+        if start > 3 { p.seek(to: CMTime(seconds: start, preferredTimescale: 600)) }
+        p.playImmediately(atRate: rate)
+        return true
+    }
+
+    private func observe(_ item: AVPlayerItem) {
         if let e = endObs { NotificationCenter.default.removeObserver(e) }
         endObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.ended = true }
@@ -92,10 +145,10 @@ final class PlayerModel: ObservableObject {
             let bad = it.status == .failed
             Task { @MainActor in if bad { self?.failed = true } }
         }
-        player.replaceCurrentItem(with: item)
-        if start > 3 { player.seek(to: CMTime(seconds: start, preferredTimescale: 600)) }
-        if autoplay { player.playImmediately(atRate: rate) }
     }
+
+    /// Mo ta loi cua tap dang phat (de bao ve trang quan tri).
+    var itemError: String { player.currentItem?.error.map { "\($0)" } ?? "unknown" }
 
     /// Nap phu de tu 1 file VTT (tren may hoac may chu); nil = tat.
     private var subURL: URL?

@@ -3,6 +3,27 @@ import UIKit
 import BackgroundTasks
 import UserNotifications
 
+// MARK: - So lieu hanh vi (/api/ev): chi ten su kien co dinh, khong kem noi dung
+enum Ev {
+    static func send(_ name: String) {
+        Task.detached { _ = try? await Api.request("POST", "/api/ev", ["name": name, "platform": "ios"]) }
+    }
+}
+
+// MARK: - Bao loi khong lam van app (vd. khong phat duoc video): gui ngay, moi loi 1 lan / lan mo app
+@MainActor enum SoftError {
+    private static var sent = Set<String>()
+    static func report(_ message: String, _ stack: String) {
+        guard sent.count < 10, sent.insert(message).inserted else { return }
+        let body: [String: Any] = [
+            "message": String(message.prefix(500)), "stack": String(stack.prefix(8000)),
+            "version": "\(Api.version) iOS", "code": Int(Api.build) ?? 0,
+            "device": CrashReporter.deviceModel(), "android": "iOS " + UIDevice.current.systemVersion,
+        ]
+        Task.detached { _ = try? await Api.request("POST", "/api/app/crash", body) }
+    }
+}
+
 // MARK: - Tai phim xem offline (file mp4 + phu de)
 
 struct DlItem: Codable, Identifiable, Hashable {

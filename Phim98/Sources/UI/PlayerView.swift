@@ -76,8 +76,17 @@ struct PlayerView: View {
         .persistentSystemOverlays(fullscreen && wide ? .hidden : .automatic)
         .task(id: "\(reloadTick)-\(app.version)") { await loadDetail() }
         .task(id: "\(cur)-\(reloadTick)") { await loadEpisode() }
+        .task(id: cur) { await preloadNext() }
+        .onChange(of: locked?.id) { id in if id != nil { Ev.send("lock_view") } }
+        .onChange(of: m.failed) { f in
+            // Bao ve trang quan tri "Loi app" de biet tap nao hong / link het han.
+            guard f, let p = play, !p.youtube else { return }
+            SoftError.report("Không phát được video (tập \(p.id))",
+                             "\(m.itemError)\nepisode=\(p.id) src=\((p.src ?? "").components(separatedBy: "?")[0].prefix(200))")
+        }
         .onChange(of: m.ended) { e in
             guard e else { return }
+            Ev.send("ep_end")
             saveHistory()
             if let n = nextEp, autoNext { cur = n.id }
         }
@@ -91,7 +100,7 @@ struct PlayerView: View {
             origBrightness = UIScreen.main.brightness
         }
         .onDisappear {
-            saveHistory(); m.stop()
+            saveHistory(); m.stop(); m.dropPre()
             UIApplication.shared.isIdleTimerDisabled = false
             if brightness >= 0 { UIScreen.main.brightness = origBrightness }
             if fullscreen { setFullscreen(false) }
@@ -150,6 +159,7 @@ struct PlayerView: View {
 
     /// Vuot xong: truot han sang tap moi roi doi tap.
     private func slide(to id: Int, dir: CGFloat, h: CGFloat) {
+        Ev.send(dir < 0 ? "swipe_next" : "swipe_prev")
         withAnimation(.easeOut(duration: 0.22)) { dragY = dir * h }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.23) {
             var t = Transaction(); t.disablesAnimations = true
@@ -368,7 +378,13 @@ struct PlayerView: View {
         let local = dl.item(cur)
         if offline, let it = local {
             offItem = it
+        } else if m.preId == cur, let pp = m.prePlay {
+            // Tap da tai truoc: dung luon, chi bao may chu tinh luot xem.
+            play = pp
+            let id = cur
+            Task { _ = try? await Api.request("POST", "/api/episodes/\(id)/view", [:]) }
         } else {
+            m.dropPre()
             do {
                 play = try await Api.get("/api/episodes/\(cur)/play")
             } catch let e as ApiError {
@@ -391,11 +407,22 @@ struct PlayerView: View {
         } else if let p = play, !p.youtube, let src = p.src {
             // Da tai ve roi thi phat ban tren may cho nhanh.
             if let it = local, FileManager.default.fileExists(atPath: Downloads.file(it.epId).path) { m.load(Downloads.file(it.epId), start: start) }
-            else if let u = Api.url(src) { m.load(u, start: start) }
+            else if let u = Api.url(src) { if !m.adoptPre(id: cur, start: start) { m.load(u, start: start) } }
         }
         m.setRate(speed)
         applySubs()
         controls = true
+    }
+
+    /// Tap dang phat duoc roi thi tai truoc tap ke tiep (chi tap da mo / mien phi, khong tinh luot xem).
+    private func preloadNext() async {
+        for _ in 0..<100 where !m.playing { try? await Task.sleep(nanoseconds: 300_000_000); if Task.isCancelled { return } }
+        guard m.playing else { return }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        guard !Task.isCancelled, !offline, let n = nextEp, n.access != nil, dl.item(n.id) == nil else { return }
+        guard let info: PlayInfo = try? await Api.get("/api/episodes/\(n.id)/play?prefetch=1"), !Task.isCancelled,
+              !info.youtube, !info.hls, let src = info.src, let u = Api.url(src) else { return }
+        m.preload(id: n.id, url: u, info: info)
     }
 
     private func applySubs() {
