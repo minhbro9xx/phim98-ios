@@ -41,7 +41,9 @@ struct VipView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         header
                         feats
-                        if plans.isEmpty {
+                        if app.site == nil {
+                        ProgressView().tint(C.accent).frame(maxWidth: .infinity).padding(24)
+                    } else if plans.isEmpty {
                             EmptyState(text: T.t("Hãy nhận credit miễn phí mỗi ngày.", "Earn free credits every day."), btn: T.t("Nhận thưởng", "Rewards")) { Router.shared.go(.rewards) }
                         }
                     }
@@ -51,7 +53,7 @@ struct VipView: View {
             }
         }
         .background(C.bg.ignoresSafeArea())
-        .task { if app.user != nil { await app.refresh() } }
+        .task { if app.site == nil || app.user != nil { await app.refreshRetry(5) } }
     }
 
     /// Thanh tren: quay lai · "Hoi vien" · Khoi phuc (giong app mau).

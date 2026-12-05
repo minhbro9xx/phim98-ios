@@ -28,8 +28,17 @@ final class AppState: ObservableObject {
 
     var loggedIn: Bool { user != nil }
 
-    func refresh() async {
-        guard let s: Site = try? await Api.get("/api/site") else { return }
+    /// Tai lai cau hinh; mang cham thi thu lai vai lan (tranh trang Hoi vien trong).
+    func refreshRetry(_ times: Int = 4) async {
+        for i in 0..<times {
+            if await refresh() { return }
+            try? await Task.sleep(nanoseconds: UInt64(1_500_000_000 * (i + 1)))
+        }
+    }
+
+    @discardableResult
+    func refresh() async -> Bool {
+        guard let s: Site = try? await Api.get("/api/site") else { return false }
         site = s
         user = s.user
         credits = s.user?.credits ?? s.me?.credits ?? 0
@@ -39,6 +48,7 @@ final class AppState: ObservableObject {
         }
         if let t = s.me?.token, Prefs.guest { Prefs.token = t }
         if let m = ShotMode.mockUser { user = m; credits = m.credits }
+        return true
     }
 
     func signedIn(_ r: AuthResult) {
