@@ -418,7 +418,8 @@ struct PlayerView: View {
     private func preloadNext() async {
         for _ in 0..<100 where !m.playing { try? await Task.sleep(nanoseconds: 300_000_000); if Task.isCancelled { return } }
         guard m.playing else { return }
-        try? await Task.sleep(nanoseconds: 800_000_000)
+        // Chi tai truoc khi tap dang xem da co san >= 15 giay (hoac da tai het): khong tranh bang thong gay giat.
+        while !m.bufferedEnough { try? await Task.sleep(nanoseconds: 1_000_000_000); if Task.isCancelled { return } }
         guard !Task.isCancelled, !offline, let n = nextEp, n.access != nil, dl.item(n.id) == nil else { return }
         guard let info: PlayInfo = try? await Api.get("/api/episodes/\(n.id)/play?prefetch=1"), !Task.isCancelled,
               !info.youtube, !info.hls, let src = info.src, let u = Api.url(src) else { return }

@@ -120,6 +120,15 @@ final class PlayerModel: ObservableObject {
         prePlayer = p; preId = id; prePlay = info
     }
 
+    /// Tap dang xem da tai san du xa (>= 15 giay, hoac toi het tap).
+    var bufferedEnough: Bool {
+        guard playing, let it = player.currentItem else { return false }
+        let now = it.currentTime().seconds
+        let end = it.loadedTimeRanges.map { $0.timeRangeValue }.filter { $0.start.seconds <= now + 0.5 }.map { $0.end.seconds }.max() ?? 0
+        let d = it.duration.seconds
+        return end - now >= 15 || (d.isFinite && d > 0 && end >= d - 0.5)
+    }
+
     func dropPre() {
         prePlayer?.replaceCurrentItem(with: nil)
         prePlayer = nil; preId = nil; prePlay = nil
