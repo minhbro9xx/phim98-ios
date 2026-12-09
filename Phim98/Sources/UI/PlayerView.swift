@@ -736,7 +736,7 @@ private struct WideBelow: View {
                 HStack(spacing: 22) {
                     ForEach(0..<2, id: \.self) { i in
                         VStack(spacing: 0) {
-                            Text(i == 0 ? T.t("Danh sách tập", "Episodes") + " \(episodes.count)" : T.t("Giới thiệu", "About"))
+                            Text(i == 0 ? T.t("Danh sách", "Episodes") : T.t("Giới thiệu", "About"))
                                 .font(.bv(15, tab == i ? .bold : .semibold)).foregroundColor(tab == i ? C.text : C.muted).padding(.vertical, 8)
                             Capsule().fill(tab == i ? AnyShapeStyle(C.gradH) : AnyShapeStyle(Color.clear)).frame(width: 28, height: 3)
                         }
